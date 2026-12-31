@@ -1,0 +1,224 @@
+import { createServer } from 'node:http'
+import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { readFile, lstat, readdir, realpath, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { resolve, relative, sep, join, basename, extname, isAbsolute } from 'node:path'
+import { parseArgs } from 'node:util'
+import { eligible, skipDir, MAX_COUNT, MAX_FILE, MAX_TOTAL } from './src/analysis/filter.ts'
+
+const { values: opts } = parseArgs({
+  options: {
+    repo: { type: 'string' },
+    config: { type: 'string', multiple: true, default: [] },
+    port: { type: 'string', default: '4173' },
+    help: { type: 'boolean', short: 'h' },
+    stop: { type: 'boolean' },
+  },
+})
+if (opts.help) {
+  console.log(
+    'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--stop]\nThe viewer listens on loopback only. It does not execute repository code.',
+  )
+  process.exit(0)
+}
+const port = Number(opts.port)
+if (!Number.isInteger(port) || port < 1024 || port > 65535)
+  throw new Error('Choose a port from 1024 to 65535.')
+const appPath = fileURLToPath(import.meta.url)
+const runtime = fileURLToPath(new URL('./.cache/', import.meta.url))
+const record = join(runtime, 'stack-to-source-' + port + '.json')
+function processStamp(pid) {
+  // Use the kernel start time to distinguish a stale PID from a later process.
+  const stat = readFileSync('/proc/' + pid + '/stat', 'utf8')
+  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+}
+if (opts.stop) {
+  if (process.platform !== 'linux')
+    throw new Error('Use Ctrl+C in the terminal where you started the viewer.')
+  let running = false
+  try {
+    const { pid, start } = JSON.parse(readFileSync(record, 'utf8'))
+    if (Number.isSafeInteger(pid) && pid > 1 && processStamp(pid) === start) {
+      const proc = '/proc/' + pid
+      const args = readFileSync(proc + '/cmdline', 'utf8').split('\0')
+      const root = readlinkSync(proc + '/cwd')
+      const portIndex = args.indexOf('--port')
+      const actual =
+        portIndex >= 0
+          ? Number(args[portIndex + 1])
+          : Number(args.find((a) => a.startsWith('--port='))?.slice(7) || 4173)
+      if (
+        resolve(root, args[1]) === appPath &&
+        actual === port &&
+        readlinkSync(proc + '/exe') === process.execPath
+      ) {
+        process.kill(pid, 'SIGTERM')
+        running = true
+      }
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT' && err.code !== 'ESRCH') throw err
+  }
+  console.log(
+    running
+      ? 'Stopped Stack to Source on port ' + port + '.'
+      : 'No matching Stack to Source process on port ' + port + '.',
+  )
+  process.exit(0)
+}
+const folder = opts.repo ? await realpath(opts.repo) : undefined
+if (folder && !(await stat(folder)).isDirectory()) throw new Error('--repo must point to a directory.')
+const extras = await Promise.all(opts.config.map((p) => realpath(p)))
+const base = fileURLToPath(new URL('./dist/', import.meta.url))
+try {
+  await stat(join(base, 'index.html'))
+} catch {
+  throw Error('Run npm run build first.')
+}
+
+// Trusted paths come only from CLI arguments, never from a network request.
+async function scan() {
+  const inputs = [],
+    warnings = []
+  let bytes = 0,
+    skipped = 0
+  async function add(abs, path, external = false) {
+    if (!eligible(path, external)) return
+    try {
+      const meta = await lstat(abs)
+      if (
+        !meta.isFile() ||
+        meta.size > MAX_FILE ||
+        bytes + meta.size > MAX_TOTAL ||
+        inputs.length >= MAX_COUNT
+      ) {
+        skipped++
+        return
+      }
+      const resolved = await realpath(abs)
+      if (!external) {
+        const rel = relative(folder, resolved)
+        if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) {
+          skipped++
+          return
+        }
+      }
+      const buf = await readFile(resolved)
+      if (buf.includes(0) || buf.length > MAX_FILE || bytes + buf.length > MAX_TOTAL) {
+        skipped++
+        return
+      }
+      inputs.push({ path, text: buf.toString('utf8'), external })
+      bytes += buf.length
+    } catch {
+      skipped++
+    }
+  }
+  async function walk(abs, depth = 0) {
+    if (depth > 48) {
+      skipped++
+      return
+    }
+    let entries
+    try {
+      entries = await readdir(abs, { withFileTypes: true })
+    } catch {
+      skipped++
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))
+    for (const e of entries) {
+      if (e.isSymbolicLink()) continue
+      const file = join(abs, e.name)
+      if (e.isDirectory() && !skipDir(e.name)) {
+        if (bytes >= MAX_TOTAL || inputs.length >= MAX_COUNT) {
+          skipped++
+          continue
+        }
+        await walk(file, depth + 1)
+      } else if (e.isFile()) await add(file, relative(folder, file).split(sep).join('/'))
+    }
+  }
+  for (const [i, extra] of extras.entries())
+    await add(extra, 'attached/' + i + '/' + basename(extra), true)
+  if (folder) await walk(folder)
+  if (skipped) warnings.push(skipped + ' paths could not be read or exceeded the import limits.')
+  if (!inputs.length) throw Error('No supported sources or configurations found in the selected paths.')
+  return JSON.stringify({ title: folder ? basename(folder) : 'Services', inputs, warnings })
+}
+const types = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+}
+const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
+let activeScan
+const server = createServer(async (req, res) => {
+  function send(status, body = '', mime = 'text/plain; charset=utf-8') {
+    res.writeHead(status, {
+      'Content-Type': mime,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Content-Security-Policy':
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'",
+    })
+    res.end(body)
+  }
+  try {
+    const host = req.headers.host
+    if (!hosts.includes(host) || (req.headers.origin && req.headers.origin !== 'http://' + host))
+      return send(403, 'Use this server directly on localhost.')
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
+    const pathname = new URL(req.url, 'http://' + host).pathname
+    if (pathname === '/api/project') {
+      if (
+        req.headers['x-stack-to-source-local'] !== '1' ||
+        !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])
+      )
+        return send(403)
+      if (!folder && !extras.length) return send(204)
+      activeScan ??= scan().finally(() => {
+        activeScan = undefined
+      })
+      return send(200, await activeScan, 'application/json; charset=utf-8')
+    }
+    const path = pathname === '/' ? '/index.html' : pathname === '/guide' ? '/guide.html' : pathname
+    if (
+      !/^\/(?:index\.html|guide\.html|stack-to-source\.svg|license\.txt|third-party-notices\.txt|assets\/[\w.-]+\.(?:js|css|woff2|svg))$/.test(
+        path,
+      )
+    )
+      return send(404)
+    const payload = await readFile(resolve(base, '.' + path))
+    return send(200, payload, types[extname(path)])
+  } catch (err) {
+    if (err.code === 'ENOENT') return send(404)
+    console.error('Load failed:', err.message)
+    return send(500, 'Unable to load local project.')
+  }
+})
+server.on('error', (e) => {
+  console.error(
+    e.code === 'EADDRINUSE'
+      ? 'Port ' + port + ' is busy. Try another port with --port 4174.'
+      : e.message,
+  )
+  process.exitCode = 1
+})
+server.listen(port, '127.0.0.1', () => {
+  if (process.platform === 'linux') {
+    mkdirSync(runtime, { recursive: true, mode: 0o700 })
+    writeFileSync(record, JSON.stringify({ pid: process.pid, start: processStamp(process.pid) }), {
+      mode: 0o600,
+    })
+  }
+  console.log('Stack to Source running at http://127.0.0.1:' + port + '/')
+  if (folder) console.log('Repository:', folder)
+  if (extras.length) console.log('Additional service files:', extras.length)
+})

@@ -1,0 +1,72 @@
+Stack to Source License 1.0
+
+Copyright (c) 2026 maimedlord and contributors
+Original project https://github.com/maimedlord/stack-to-source
+
+1. Scope
+
+"Software" means the original material released under this license in the
+Stack to Source project. It includes copies, modified versions, forks and
+derivative works that contain protected material from the project, even if
+renamed or substantially changed. The conditions below apply to every such
+version.
+
+Third-party material remains under its own licenses. This license places no
+restrictions on the repositories you analyze, your own data or independent
+work you produce using the Software simply because you used it.
+
+2. Permission
+
+Each copyright holder grants you worldwide, nonexclusive, royalty-free
+permission to use, run, study, copy, modify, combine, publish, distribute
+and host the Software in source or executable form, subject to the conditions
+below. You may keep your modifications private.
+
+Individuals and organizations, including for-profit businesses, may use
+the Software internally and in paid professional work. You may earn a
+salary, charge for work done using the Software, and sell independent
+products you develop with it.
+
+3. No monetization of the Software or its forks
+
+You may not sell, rent, license for a fee or otherwise earn revenue or
+receive compensation for providing, distributing or making the Software,
+its features or access to it available. This includes paid downloads,
+hosted access, subscriptions, paid editions, feature unlocks, advertising
+in the Software, and sponsorships or tips tied to providing the Software.
+
+You may not evade this condition by rebranding a fork, placing it behind
+a paywall, or including it as a paid benefit of another product or service.
+The restriction applies even when the Software is not separately priced.
+Being paid to use the Software in your work is permitted. Charging others
+for the Software or access to it is prohibited.
+
+4. Credit and redistribution
+
+Keep the copyright and attribution notices intact. With each distributed
+copy, include this license and the following credit, including its URL.
+
+    Stack to Source by maimedlord and contributors
+    https://github.com/maimedlord/stack-to-source
+
+If you share an application or host it for others, make that credit and
+the license readily accessible in the interface, for example in Help or
+About. For a version without a user interface, include them in the
+accompanying documentation. Identify modified versions as modified and do
+not imply endorsement by the original authors.
+
+Recipients receive these permissions directly from the copyright holders
+under the same conditions. You may not remove or override these conditions
+for the Software. You need not credit this project in independent work
+merely created or inspected using the Software.
+
+5. Limits
+
+These permissions end if you violate the conditions of this license.
+Nothing here limits rights you already have under applicable law.
+
+To the extent permitted by law, the Software is provided "as is", without
+warranties of any kind, including warranties of merchantability, fitness
+for a particular purpose or noninfringement. To the extent permitted by
+law, the authors and copyright holders are not liable for claims, damages
+or other liability arising from the Software or its use.

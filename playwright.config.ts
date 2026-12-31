@@ -1,0 +1,30 @@
+import { defineConfig } from '@playwright/test'
+export default defineConfig({
+  testDir: 'tests',
+  testMatch: '*.spec.ts',
+  reporter: 'list',
+  use: {
+    actionTimeout: 5500,
+    baseURL: 'http://127.0.0.1:47173/',
+    viewport: { width: 1366, height: 768 },
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  timeout: 30000,
+  expect: { timeout: 4500 },
+  workers: 3,
+  fullyParallel: true,
+  webServer: [
+    {
+      command: 'node server.mjs --port 47173',
+      url: 'http://127.0.0.1:47173/',
+      reuseExistingServer: false,
+    },
+    {
+      command:
+        'node server.mjs --port 47174 --repo examples/marketplace --config examples/marketplace/nginx/nginx.conf',
+      url: 'http://127.0.0.1:47174/',
+      reuseExistingServer: false,
+    },
+  ],
+})

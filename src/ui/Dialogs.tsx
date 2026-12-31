@@ -1,0 +1,576 @@
+import { useEffect, useRef, useState, useMemo, type ReactNode } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  CodeXml,
+  FilePlus,
+  FolderOpen,
+  GitBranch,
+  Link2,
+  Plus,
+  Search,
+  Server,
+  Waypoints,
+  X,
+} from 'lucide-react'
+import {
+  type Model,
+  type Item,
+  type Link,
+  type Pathway,
+  type ServiceNote,
+  type Role,
+  reference,
+} from '../model'
+import { NodeIcon } from './icons'
+
+type Close = { close: () => void }
+export function Dialog({
+  label,
+  children,
+  close,
+  wide = false,
+  extra = '',
+}: Close & { label: string; children: ReactNode; wide?: boolean; extra?: string }) {
+  const el = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = el.current!
+    d.showModal()
+    d.querySelector<HTMLElement>('[data-first]')?.focus()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog
+      ref={el}
+      className={(wide ? 'wide ' : '') + extra}
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onClick={(e) => {
+        if (e.target === el.current) close()
+      }}
+    >
+      <div className="modal-inner">{children}</div>
+    </dialog>
+  )
+}
+function Heading({ title, desc, close }: Close & { title: string; desc: string }) {
+  return (
+    <div className="dialog-title">
+      <div>
+        <h2>{title}</h2>
+        <p>{desc}</p>
+      </div>
+      <button className="icon-btn" aria-label="Close" onClick={close}>
+        <X size={18} />
+      </button>
+    </div>
+  )
+}
+export function OpenDialog({
+  close,
+  folder,
+  config,
+  demo,
+  self,
+  server,
+}: Close & {
+  folder: () => void
+  config: () => void
+  demo: () => void
+  self: () => void
+  server?: () => void
+}) {
+  return (
+    <>
+      <Heading
+        title="Open repository"
+        desc="Choose source files on this computer. Analysis runs locally."
+        close={close}
+      />
+      <div className="choices">
+        <button className="choice featured" data-first="" onClick={folder}>
+          <FolderOpen size={23} />
+          <span>
+            <b>Choose a folder</b>
+            <small>Build a map from a local codebase</small>
+          </span>
+          <ChevronRight size={16} />
+        </button>
+        <button className="choice" onClick={config}>
+          <FilePlus size={21} />
+          <span>
+            <b>Attach service files</b>
+            <small>Add configuration to the current system</small>
+          </span>
+          <ChevronRight size={16} />
+        </button>
+        {server && (
+          <button className="choice" onClick={server}>
+            <Server size={21} />
+            <span>
+              <b>Reload server project</b>
+              <small>Rescan configured Linux paths</small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        )}
+        <div className="section-label">Explore an example</div>
+        <button className="choice compact" onClick={demo}>
+          <GitBranch size={19} />
+          <span>
+            <b>Orbit Store</b>
+            <small>Five services with three feature paths</small>
+          </span>
+          <ChevronRight size={16} />
+        </button>
+        <button className="choice compact" onClick={self}>
+          <CodeXml size={20} />
+          <span>
+            <b>Explore this app</b>
+            <small>Inspect the code behind this map</small>
+          </span>
+          <ChevronRight size={16} />
+        </button>
+      </div>
+      <div className="dialog-note">
+        Folder contents stay in your browser. Hidden files, common secrets and build folders are skipped.
+        Check for sensitive code before sharing your screen.
+      </div>
+    </>
+  )
+}
+function score(item: Item, q: string) {
+  const name = item.name.toLowerCase(),
+    full = (item.file || item.info).toLowerCase()
+  if (!q) return item.kind === 'service' ? 2 : item.kind === 'folder' ? 1 : 0
+  if (name === q) return 100
+  if (name.startsWith(q)) return 80
+  if (name.includes(q)) return 60
+  if (full.includes(q)) return 40
+  if (item.info.toLowerCase().includes(q)) return 20
+  if (
+    q.includes(' ') &&
+    q.split(/\s+/).every((p) => (name + ' ' + full + ' ' + item.info.toLowerCase()).includes(p))
+  )
+    return 18
+  return -1
+}
+const noExclusions: string[] = []
+export function Finder({
+  model,
+  pick,
+  excluded = noExclusions,
+  compact = false,
+}: {
+  model: Model
+  pick: (id: string) => void
+  excluded?: string[]
+  compact?: boolean
+}) {
+  const [q, setQ] = useState(''),
+    [index, setIndex] = useState(0)
+  const all = useMemo(() => [...model.items.values()].filter((v) => v.kind !== 'system'), [model])
+  const results = useMemo(
+    () =>
+      all
+        .flatMap((item) => {
+          const n = score(item, q.trim().toLowerCase())
+          return n >= 0 && !excluded.includes(item.id) ? [{ item, n }] : []
+        })
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 75),
+    [all, q, excluded],
+  )
+  const list = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    list.current?.querySelector('.chosen')?.scrollIntoView({ block: 'nearest' })
+  }, [index])
+  function choose(id: string) {
+    pick(id)
+    setIndex(0)
+    setQ('')
+    field.current?.focus()
+  }
+  return (
+    <div className={'finder' + (compact ? ' compact' : '')}>
+      <div className="find-input">
+        <Search size={compact ? 16 : 19} />
+        <input
+          ref={field}
+          data-first=""
+          aria-label="Search the map"
+          placeholder="Search files, functions, services…"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value)
+            setIndex(0)
+            if (list.current) list.current.scrollTop = 0
+          }}
+          onKeyDown={(e) => {
+            if (!results.length) return
+            if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) e.preventDefault()
+            if (e.key === 'ArrowDown') setIndex((i) => (i + 1) % results.length)
+            if (e.key === 'ArrowUp') setIndex((i) => (i + results.length - 1) % results.length)
+            if (e.key === 'Enter') choose(results[Math.min(index, results.length - 1)].item.id)
+          }}
+        />
+        {q ? (
+          <button
+            className="icon-btn"
+            aria-label="Clear search"
+            onClick={() => {
+              setQ('')
+              setIndex(0)
+              field.current?.focus()
+            }}
+          >
+            <X size={15} />
+          </button>
+        ) : (
+          !compact && <kbd>Esc</kbd>
+        )}
+      </div>
+      <div className="results" ref={list}>
+        {!q && !compact && <div className="section-label">In {model.title}</div>}
+        {!results.length && <div className="empty">No matches. Try a file name, method or route.</div>}
+        {results.map(({ item }, i) => (
+          <button
+            key={item.id}
+            className={'result ' + (i === index ? 'chosen' : '')}
+            onClick={() => choose(item.id)}
+          >
+            <NodeIcon item={item} size={17} example={model.sample} />
+            <span>
+              <b>{item.name}</b>
+              <small>{item.kind === 'service' ? item.info : reference(model, item)}</small>
+            </span>
+            <small>{item.symbolType || item.kind}</small>
+            {compact ? <Plus size={14} /> : <ArrowUpRight size={14} />}
+          </button>
+        ))}
+      </div>
+      {!compact && (
+        <div className="find-footer">
+          <kbd>↑</kbd>
+          <kbd>↓</kbd> Navigate <kbd>Enter</kbd> Locate on map
+        </div>
+      )}
+    </div>
+  )
+}
+export function CreatePath({
+  model,
+  save,
+  close,
+  start,
+  existing,
+}: Close & { model: Model; save: (p: Pathway) => void; start?: string; existing?: Pathway }) {
+  const [name, setName] = useState(existing?.name || '')
+  const [steps, setSteps] = useState<string[]>(existing?.steps || (start ? [start] : []))
+  const swap = (i: number, offset: number) => {
+    const list = [...steps]
+    ;[list[i], list[i + offset]] = [list[i + offset], list[i]]
+    setSteps(list)
+  }
+  return (
+    <>
+      <Heading
+        title={existing ? 'Edit feature path' : 'New feature path'}
+        desc="Pick stops in the order you want to explore them."
+        close={close}
+      />
+      <div className="editor">
+        <input
+          data-first=""
+          className="text-input"
+          placeholder="Feature name"
+          maxLength={62}
+          aria-label="Feature name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <div className="edit-steps">
+          {steps.map((id, i) => (
+            <div className="edit-row" key={id}>
+              <em>{i + 1}</em>
+              <NodeIcon item={model.items.get(id)!} example={model.sample} />
+              <b title={reference(model, model.items.get(id)!)}>{model.items.get(id)!.name}</b>
+              <button
+                className="icon-btn"
+                aria-label="Move up"
+                disabled={i === 0}
+                onClick={() => swap(i, -1)}
+              >
+                <ArrowUp size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                aria-label="Move down"
+                disabled={i === steps.length - 1}
+                onClick={() => swap(i, 1)}
+              >
+                <ArrowDown size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                aria-label="Remove stop"
+                onClick={() => setSteps(steps.filter((k) => k !== id))}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <Finder compact model={model} pick={(id) => setSteps([...steps, id])} excluded={steps} />
+        <div className="actions">
+          <small>Saved in this browser</small>
+          <button
+            className="btn primary"
+            disabled={!name.trim() || steps.length < 2}
+            onClick={() =>
+              save({
+                id: existing?.id || crypto.randomUUID(),
+                name: name.trim(),
+                steps,
+                color: existing?.color || '#65e2bb',
+              })
+            }
+          >
+            <Waypoints size={15} />
+            Save path
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+export function CreateLink({
+  model,
+  from,
+  save,
+  close,
+}: Close & { model: Model; from: string; save: (l: Link) => void }) {
+  const [label, setLabel] = useState('Uses')
+  const [dest, setDest] = useState('')
+  return (
+    <>
+      <Heading
+        title="Add a connection"
+        desc={'From ' + reference(model, model.items.get(from)!)}
+        close={close}
+      />
+      <div className="editor">
+        <label>
+          Connection label
+          <input
+            className="text-input"
+            aria-label="Connection label"
+            maxLength={36}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        <label>Destination</label>
+        {dest ? (
+          <div className="edit-row">
+            <Link2 size={16} />
+            <b>{reference(model, model.items.get(dest)!)}</b>
+            <button className="icon-btn" aria-label="Change destination" onClick={() => setDest('')}>
+              <X size={16} />
+            </button>
+          </div>
+        ) : (
+          <Finder compact model={model} excluded={[from]} pick={setDest} />
+        )}
+        <div className="actions">
+          <small>Saved in this browser</small>
+          <button
+            className="btn primary"
+            disabled={!dest || !label.trim()}
+            onClick={() =>
+              save({ from, to: dest, kind: 'manual', label: label.trim(), note: 'Added manually' })
+            }
+          >
+            <Check size={16} />
+            Save connection
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+export function EditService({
+  close,
+  original,
+  note,
+  save,
+}: Close & { original: Item; note?: ServiceNote; save: (n?: ServiceNote) => void }) {
+  const [name, setName] = useState(note?.name || original.name)
+  const [port, setPort] = useState(note ? note.port || '' : original.port || '')
+  const [role, setRole] = useState<Role>(note?.role || original.role)
+  const options: [Role, string][] = [
+    ['normal', 'General service'],
+    ['web', 'Web client'],
+    ['gateway', 'Gateway'],
+    ['api', 'API server'],
+    ['worker', 'Background worker'],
+    ['postgres', 'PostgreSQL'],
+    ['redis', 'Redis'],
+    ['config', 'Configuration'],
+  ]
+  const invalid = !!port && (!/^\d{1,5}$/.test(port) || Number(port) > 65535 || Number(port) < 1)
+  return (
+    <>
+      <Heading
+        title={original.kind === 'folder' ? 'Map folder as a service' : 'Edit service'}
+        desc={'Source · ' + (original.kind === 'folder' ? original.info : original.name)}
+        close={close}
+      />
+      <div className="editor service-editor">
+        <label>
+          Display name
+          <input
+            data-first=""
+            className="text-input"
+            maxLength={60}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <div className="edit-pair">
+          <label>
+            Role
+            <select
+              className="text-input"
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+            >
+              {options.map(([k, t]) => (
+                <option value={k} key={k}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Port (optional)
+            <input
+              className="text-input"
+              inputMode="numeric"
+              maxLength={5}
+              aria-invalid={invalid}
+              placeholder="8080"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+          </label>
+        </div>
+        {invalid && <small className="warning">Enter a port from 1 to 65535.</small>}
+        <p>Only the map changes. Use Connections in the inspector to add any missing links.</p>
+        <div className="actions">
+          {note ? (
+            <button className="text-btn" onClick={() => save()}>
+              Restore original
+            </button>
+          ) : (
+            <small>Saved in this browser</small>
+          )}
+          <button
+            className="btn primary"
+            disabled={!name.trim() || invalid}
+            onClick={() => save({ id: original.id, name: name.trim(), role, port: port || undefined })}
+          >
+            <Check size={15} />
+            Save service
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+export function Help({ close, model }: Close & { model: Model }) {
+  return (
+    <>
+      <Heading
+        title="Exploring the map"
+        desc="Point at any part of a system and scroll closer. Its files, functions and code appear in place."
+        close={close}
+      />
+      <div className="help-body">
+        <div className="key-grid">
+          {[
+            ['Scroll / pinch', 'Zoom toward the pointer'],
+            ['Drag / arrows', 'Move around the map'],
+            ['Click', 'Inspect a component or a line'],
+            ['Double-click', 'Focus a component'],
+            ['Ctrl K or /', 'Search by name, path or route'],
+            ['+  −', 'Zoom in and out'],
+            ['0 or F', 'Fit the whole system'],
+            ['Alt ← / →', 'View history'],
+            ['[   ]', 'Previous or next feature step'],
+            ['Esc', 'Close or clear the selection'],
+          ].map(([key, desc]) => (
+            <div key={key}>
+              <kbd>{key}</kbd>
+              <span>{desc}</span>
+            </div>
+          ))}
+        </div>
+        <h3>
+          <CircleHelp size={16} />
+          How to read connections
+        </h3>
+        <p>
+          Select a line or label for its references. Connections come from static source and
+          configuration. Feature paths show a chosen sequence of stops. They do not record live
+          execution.
+        </p>
+        <p>
+          Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.
+          Up to 3,500 files, 512 KiB per file and 24 MiB per map.
+        </p>
+        {!import.meta.env.DEV && (
+          <a className="help-guide" href="/guide" target="_blank" rel="noopener noreferrer">
+            Open the illustrated guide <ArrowUpRight size={15} aria-hidden="true" />
+          </a>
+        )}
+        <div className="credits">
+          <a
+            href="https://github.com/maimedlord/stack-to-source"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Stack to Source by maimedlord and contributors <ArrowUpRight size={13} aria-hidden="true" />
+          </a>
+          <a
+            href={import.meta.env.DEV ? '/LICENSE' : '/license.txt'}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            License
+          </a>
+          {!import.meta.env.DEV && (
+            <a href="/third-party-notices.txt" target="_blank" rel="noopener noreferrer">
+              Third-party notices
+            </a>
+          )}
+        </div>
+        {model.warnings.length > 0 && (
+          <div className="warnings">
+            {model.warnings.map((w, i) => (
+              <p key={i}>{w}</p>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

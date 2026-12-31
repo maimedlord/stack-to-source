@@ -1,0 +1,726 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Boxes,
+  Check,
+  ChevronDown,
+  CircleHelp,
+  FileCode2,
+  FolderOpen,
+  GitBranch,
+  Hand,
+  Link2,
+  LoaderCircle,
+  Mouse,
+  MousePointer2,
+  Search,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
+import { type Link, type Model, type Pathway, type ServiceNote, namedServices, rootID } from './model'
+import { type BuildRequest } from './analysis/build'
+import { MAX_COUNT, MAX_TOTAL } from './analysis/filter'
+import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './workspace'
+import { createScene } from './map/layout'
+import { Stage, type MapApi } from './map/Stage'
+import { Rail, type Side } from './ui/Rail'
+import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService } from './ui/Dialogs'
+import { SourceViewer, type SourceTarget } from './ui/Source'
+import './style.css'
+import './map/map.css'
+import './ui/dialogs.css'
+
+type Modal =
+  | { kind: 'help' | 'open' | 'find' }
+  | { kind: 'source'; target: SourceTarget }
+  | { kind: 'newpath'; from?: string; edit?: Pathway }
+  | { kind: 'link'; from: string }
+  | { kind: 'service'; id: string }
+type Project = { model: Model; req: BuildRequest; key: number }
+type Notes = { paths: Pathway[]; links: Link[]; services: ServiceNote[] }
+const empty: Notes = { paths: [], links: [], services: [] }
+function keyFor(m: Model) {
+  if (m.noteKey) return m.noteKey
+  const roots = m.items.get(m.root)!.children.join('|')
+  let a = 0
+  for (let i = 0; i < roots.length; i++) a = (Math.imul(31, a) + roots.charCodeAt(i)) | 0
+  return ['stack-to-source-v1', m.title, a].join('/')
+}
+function getNotes(model: Model) {
+  try {
+    const key = keyFor(model)
+    // Keep annotations readable for people who tried the original local preview.
+    const previous = key
+      .replace(/^stack-to-source-v1\//, 'strata-v1/')
+      .replace(/^strata-v1\/Stack to Source\//, 'strata-v1/Strata/')
+    const saved = JSON.parse(
+      localStorage.getItem(key) ?? localStorage.getItem(previous) ?? 'null',
+    ) as Notes | null
+    if (saved)
+      return {
+        services: (saved.services || []).filter(
+          (s) => model.items.has(s.id) && typeof s.name === 'string' && typeof s.role === 'string',
+        ),
+        paths: saved.paths.filter((p) => p.steps.length > 1 && p.steps.every((k) => model.items.has(k))),
+        links: saved.links.filter((l) => model.items.has(l.from) && model.items.has(l.to)),
+      }
+  } catch {
+    return empty
+  }
+  return empty
+}
+function TopBar({
+  model,
+  onOpen,
+  onSearch,
+  onHelp,
+  choices,
+}: {
+  model: Model
+  onOpen: () => void
+  onSearch: () => void
+  onHelp: () => void
+  choices: { title: string; load: () => void; active: boolean }[]
+}) {
+  const [show, setShow] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!show) return
+    function click(e: PointerEvent) {
+      if (!box.current?.contains(e.target as Node)) setShow(false)
+    }
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setShow(false)
+        e.stopPropagation()
+      }
+    }
+    window.addEventListener('pointerdown', click, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('pointerdown', click, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [show])
+  return (
+    <header className="topbar">
+      <div className="wordmark" title="Stack to Source">
+        <img src="/stack-to-source.svg" alt="" width="27" height="27" />
+        <span>
+          Stack <span className="wordmark-to">to</span> Source
+        </span>
+      </div>
+      <i className="v-rule" />
+      <div className="project" ref={box}>
+        <button
+          className="project-btn"
+          aria-label="Switch project"
+          aria-expanded={show}
+          onClick={() => setShow(!show)}
+        >
+          <Boxes size={17} />
+          <strong>{model.title}</strong>
+          {model.sample && <span className="demo-label">Demo</span>}
+          <ChevronDown size={14} />
+        </button>
+        {show && (
+          <div className="popover panel">
+            <div className="section-label">Projects</div>
+            {choices.map((c, i) => (
+              <button
+                key={i}
+                onClick={() => {
+                  setShow(false)
+                  if (!c.active) c.load()
+                }}
+              >
+                <GitBranch size={14} />
+                <span>{c.title}</span>
+                {c.active && <Check size={15} />}
+              </button>
+            ))}
+            <hr />
+            <button
+              onClick={() => {
+                setShow(false)
+                onOpen()
+              }}
+            >
+              <FolderOpen size={16} />
+              Open repository…
+            </button>
+          </div>
+        )}
+      </div>
+      <span className="grow" />
+      <button className="search-launch" aria-label="Search" onClick={onSearch}>
+        <Search size={16} />
+        <span>Search files, functions, services…</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <div className="top-actions">
+        <button className="btn primary" aria-label="Open repository" onClick={onOpen}>
+          <FolderOpen size={16} />
+          <span>Open repository</span>
+        </button>
+        <button
+          className="icon-btn help"
+          aria-label="Help and shortcuts"
+          title="Help and shortcuts (?)"
+          onClick={onHelp}
+        >
+          <CircleHelp size={19} />
+        </button>
+      </div>
+    </header>
+  )
+}
+type WorkspaceProps = {
+  project: Project
+  open: (r: Promise<BuildRequest | null> | BuildRequest) => void
+  attach: () => void
+  choose: () => void
+  hasServer: boolean
+  recent: BuildRequest[]
+  error: (s: string) => void
+}
+function Workspace({ project, open, choose, attach, hasServer, recent, error }: WorkspaceProps) {
+  const { model: base, req } = project
+  const [notes, setNotes] = useState(() => getNotes(base))
+  const model = useMemo(() => namedServices(base, notes.services), [base, notes.services])
+  const [portrait, setPortrait] = useState(
+    () => matchMedia('(max-width: 620px) and (orientation: portrait)').matches,
+  )
+  useEffect(() => {
+    const media = matchMedia('(max-width: 620px) and (orientation: portrait)')
+    const update = () => setPortrait(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  const scene = useMemo(() => createScene(model, portrait), [model, portrait])
+  const [panel, setPanel] = useState<Side>({ kind: 'explore' })
+  const [selected, setSelected] = useState<string>()
+  const [location, setLocation] = useState(rootID)
+  const [line, setLine] = useState<{ id: string; n: number }>()
+  const [modal, setModal] = useState<Modal>()
+  const paths = useMemo(() => [...model.paths, ...notes.paths], [model, notes])
+  const links = useMemo(() => [...model.links, ...notes.links], [model, notes])
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 840)
+  const [full, setFull] = useState(false)
+  const camera = useRef<MapApi>(null)
+  const small = () => window.innerWidth < 840
+  const close = () => setModal(undefined)
+  function save(n: Notes) {
+    setNotes(n)
+    try {
+      localStorage.setItem(keyFor(base), JSON.stringify(n))
+    } catch {
+      error('Browser storage is unavailable. These annotations will last until you close this tab.')
+    }
+  }
+  function clear() {
+    setPanel({ kind: 'explore' })
+    setSelected(undefined)
+    setLine(undefined)
+  }
+  function home() {
+    clear()
+    camera.current?.reset()
+    if (small()) setCollapsed(true)
+  }
+  function inspect(id: string) {
+    if (!model.items.has(id)) return
+    setSelected(id)
+    setPanel({ kind: 'inspect', id })
+    if (line?.id !== id) setLine(undefined)
+    setCollapsed(false)
+    setFull(false)
+  }
+  function go(id: string, n?: number) {
+    if (id === rootID) {
+      home()
+      return
+    }
+    setSelected(id)
+    setLine(n ? { id, n } : undefined)
+    if (panel.kind === 'inspect' && panel.id !== id) setPanel({ kind: 'inspect', id })
+    if (panel.kind === 'path' && !panel.path.steps.includes(id)) setPanel({ kind: 'explore' })
+    camera.current?.go(id, n)
+    if (small()) setCollapsed(true)
+  }
+  function pick(id: string) {
+    close()
+    inspect(id)
+    go(id)
+  }
+  function read(id: string, n?: number) {
+    setModal({ kind: 'source', target: { id, line: n } })
+  }
+  function showPath(path: Pathway, index = -1) {
+    setPanel({ kind: 'path', path, index })
+    setLine(undefined)
+    const step = path.steps[index]
+    setSelected(step)
+    if (step) camera.current?.go(step)
+    else camera.current?.reset()
+    if (small() && step) setCollapsed(true)
+  }
+  const openDialog = () => setModal({ kind: 'open' })
+  const openHelp = () => setModal({ kind: 'help' })
+  const openFinder = () => setModal({ kind: 'find' })
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (
+        modal ||
+        e.defaultPrevented ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as Element)?.tagName)
+      )
+        return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        openFinder()
+        return
+      }
+      if (e.ctrlKey || e.metaKey) return
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        camera.current?.navigate(e.key === 'ArrowRight')
+        return
+      }
+      if (e.altKey) return
+      const move = 95
+      switch (e.key) {
+        case '?':
+          openHelp()
+          break
+        case '/':
+          openFinder()
+          break
+        case 'Escape':
+          if (full) setFull(false)
+          else if (panel.kind !== 'explore' || selected) clear()
+          else if (small()) setCollapsed(true)
+          break
+        case 'f':
+        case 'F':
+        case '0':
+          home()
+          break
+        case '+':
+        case '=':
+          camera.current?.zoom(1.4)
+          break
+        case '-':
+        case '_':
+          camera.current?.zoom(1 / 1.4)
+          break
+        case 'ArrowLeft':
+          camera.current?.pan(move, 0)
+          break
+        case 'ArrowRight':
+          camera.current?.pan(-move, 0)
+          break
+        case 'ArrowUp':
+          camera.current?.pan(0, move)
+          break
+        case 'ArrowDown':
+          camera.current?.pan(0, -move)
+          break
+        case '[':
+        case ']':
+          if (panel.kind === 'path')
+            showPath(
+              panel.path,
+              Math.max(
+                -1,
+                Math.min(panel.path.steps.length - 1, panel.index + (e.key === '[' ? -1 : 1)),
+              ),
+            )
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  })
+  const choices = [
+    { title: 'Orbit Store', load: () => open(demo), active: model.sample },
+    {
+      title: 'Explore this app',
+      load: () => open(selfProject()),
+      active: req.title === 'Stack to Source' && req.inputs.some((i) => i.path === 'src/main.tsx'),
+    },
+    ...recent
+      .filter((r) => !r.sample && r.title !== 'Stack to Source')
+      .map((r) => ({ title: r.title, load: () => open(r), active: req === r })),
+  ]
+  const isHidden = full || collapsed
+  const sum = useMemo(
+    () => [...model.items.values()].filter((s) => s.kind === 'service').length,
+    [model],
+  )
+  const modalLabel =
+    modal?.kind === 'help'
+      ? 'Help and shortcuts'
+      : modal?.kind === 'open'
+        ? 'Open repository'
+        : modal?.kind === 'source'
+          ? 'Source viewer'
+          : modal?.kind === 'newpath'
+            ? 'Feature path'
+            : modal?.kind === 'link'
+              ? 'New connection'
+              : modal?.kind === 'service'
+                ? 'Map service'
+                : 'Search'
+  return (
+    <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')}>
+      {!full && (
+        <TopBar
+          model={model}
+          choices={choices}
+          onOpen={openDialog}
+          onSearch={openFinder}
+          onHelp={openHelp}
+        />
+      )}
+      <div className="app-content">
+        {!isHidden && (
+          <>
+            <div className="small-backdrop" onClick={() => setCollapsed(true)} />
+            <Rail
+              location={location}
+              model={model}
+              collapse={() => setCollapsed(true)}
+              panel={panel}
+              inspect={inspect}
+              go={go}
+              read={read}
+              clear={clear}
+              selected={selected}
+              home={home}
+              paths={paths}
+              showPath={showPath}
+              links={links}
+              attach={attach}
+              newPath={(from, edit) => setModal({ kind: 'newpath', from, edit })}
+              removePath={(path) => {
+                save({ ...notes, paths: notes.paths.filter((p) => p.id !== path.id) })
+                clear()
+              }}
+              editService={(id) => setModal({ kind: 'service', id })}
+              newLink={(from) => setModal({ kind: 'link', from })}
+              removeLink={(link) => {
+                save({ ...notes, links: notes.links.filter((l) => l !== link) })
+                if (panel.kind === 'wire') clear()
+              }}
+            />
+          </>
+        )}
+        <Stage
+          ref={camera}
+          location={setLocation}
+          scene={scene}
+          selected={selected}
+          activePath={panel.kind === 'path' ? panel.path : undefined}
+          links={links}
+          openWire={(pack) => {
+            setSelected(undefined)
+            setPanel({ kind: 'wire', pack })
+            setCollapsed(false)
+            setFull(false)
+          }}
+          read={read}
+          inspect={inspect}
+          line={line}
+          choose={go}
+          clear={clear}
+          collapsed={isHidden}
+          expand={() => {
+            setFull(false)
+            setCollapsed(false)
+          }}
+          full={full}
+          toggleFull={() => setFull(!full)}
+        />
+      </div>
+      {!full && (
+        <footer className="status">
+          <div className="health" title="No source files are sent to a remote service">
+            <i />
+            Local only
+          </div>
+          <i className="v-rule" />
+          <div className="stats">
+            {sum > 0 && (
+              <span>
+                <Boxes />
+                {sum} {sum === 1 ? 'service' : 'services'}
+              </span>
+            )}
+            <span>
+              <FileCode2 />
+              {model.files.size} {model.files.size === 1 ? 'file' : 'files'}
+            </span>
+            <span>
+              <Link2 />
+              {links.length} {links.length === 1 ? 'reference' : 'references'}
+            </span>
+          </div>
+          {!!model.warnings.length && (
+            <button className="warning" onClick={openHelp}>
+              <TriangleAlert size={13} />
+              {model.warnings.length} notices
+            </button>
+          )}
+          <span className="grow" />
+          <div className="status-help">
+            <span>
+              <Mouse />
+              Scroll to zoom
+            </span>
+            <span>
+              <Hand />
+              Drag to pan
+            </span>
+            <span>
+              <MousePointer2 />
+              Double-click to focus
+            </span>
+          </div>
+          <button className="help-link" title="Controls and shortcuts" onClick={openHelp}>
+            <CircleHelp size={15} />
+          </button>
+        </footer>
+      )}
+      {modal && (
+        <Dialog
+          key={modal.kind}
+          label={modalLabel}
+          close={close}
+          wide={modal.kind === 'source'}
+          extra={modal.kind}
+        >
+          {modal.kind === 'source' && (
+            <SourceViewer
+              target={modal.target}
+              model={model}
+              onClose={close}
+              locate={(id, n) => {
+                inspect(id)
+                go(id, n)
+              }}
+            />
+          )}
+          {modal.kind === 'find' && <Finder model={model} pick={pick} />}
+          {modal.kind === 'open' && (
+            <OpenDialog
+              close={close}
+              folder={() => {
+                close()
+                choose()
+              }}
+              config={() => {
+                close()
+                attach()
+              }}
+              demo={() => {
+                close()
+                open(demo)
+              }}
+              self={() => {
+                close()
+                open(selfProject())
+              }}
+              server={
+                hasServer
+                  ? () => {
+                      close()
+                      open(serverProject())
+                    }
+                  : undefined
+              }
+            />
+          )}
+          {modal.kind === 'help' && <Help close={close} model={model} />}
+          {modal.kind === 'newpath' && (
+            <CreatePath
+              model={model}
+              start={modal.from}
+              existing={modal.edit}
+              close={close}
+              save={(p) => {
+                save({ ...notes, paths: [...notes.paths.filter((x) => x.id !== p.id), p] })
+                close()
+                showPath(p)
+              }}
+            />
+          )}
+          {modal.kind === 'service' && (
+            <EditService
+              close={close}
+              original={base.items.get(modal.id)!}
+              note={notes.services.find((s) => s.id === modal.id)}
+              save={(note) => {
+                const others = notes.services.filter((s) => s.id !== modal.id)
+                save({ ...notes, services: note ? [...others, note] : others })
+                close()
+                inspect(modal.id)
+              }}
+            />
+          )}
+          {modal.kind === 'link' && (
+            <CreateLink
+              model={model}
+              from={modal.from}
+              close={close}
+              save={(l) => {
+                save({ ...notes, links: [...notes.links, l] })
+                close()
+                inspect(l.from)
+              }}
+            />
+          )}
+        </Dialog>
+      )}
+    </div>
+  )
+}
+function App() {
+  const [project, setProject] = useState<Project>()
+  const [recent, setRecent] = useState<BuildRequest[]>([])
+  const [hasServer, setHasServer] = useState(false)
+  const [message, setMessage] = useState('')
+  const [progress, setProgress] = useState('Preparing map')
+  const directory = useRef<HTMLInputElement>(null),
+    config = useRef<HTMLInputElement>(null)
+  const job = useRef<AbortController | null>(null)
+  const counter = useRef(0)
+  const load = useCallback(async (source: Promise<BuildRequest | null> | BuildRequest) => {
+    job.current?.abort()
+    const controller = new AbortController()
+    job.current = controller
+    setMessage('')
+    setProgress('Reading source files')
+    try {
+      const req = (await source) ?? demo
+      if (controller.signal.aborted) return
+      setProgress('Mapping ' + req.inputs.length + ' files')
+      const model = await analyze(req, controller.signal)
+      if (controller.signal.aborted) return
+      setProject({ model, req, key: ++counter.current })
+      setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
+    } catch (err) {
+      if (!controller.signal.aborted)
+        setMessage(err instanceof Error ? err.message : 'Could not load project.')
+    } finally {
+      if (!controller.signal.aborted) setProgress('')
+    }
+  }, [])
+  useEffect(() => {
+    const boot = serverProject().then((r) => {
+      setHasServer(!!r)
+      return r
+    })
+    load(boot)
+    return () => job.current?.abort()
+  }, [load])
+  const processFiles = (e: ChangeEvent<HTMLInputElement>, extras: boolean) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    load(
+      readBrowserFiles(files, extras).then((result) => {
+        if (!extras || !project) return result
+        const prev = project.req
+        const combined = new Map(prev.inputs.map((i) => [i.path, i]))
+        for (const f of result.inputs) combined.set(f.path, f)
+        const encoder = new TextEncoder()
+        const bytes = [...combined.values()].reduce((n, f) => n + encoder.encode(f.text).byteLength, 0)
+        if (combined.size > MAX_COUNT || bytes > MAX_TOTAL)
+          throw Error(
+            'These files would exceed the map limit of 3,500 files or 24 MiB. Choose fewer files.',
+          )
+        return {
+          ...prev,
+          noteKey: keyFor(project.model),
+          inputs: [...combined.values()],
+          warnings: [...(prev.warnings || []), ...(result.warnings || [])],
+        }
+      }),
+    )
+  }
+  return (
+    <>
+      <input
+        type="file"
+        hidden
+        multiple
+        aria-label="Select repository folder"
+        ref={(el) => {
+          directory.current = el
+          el?.setAttribute('webkitdirectory', '')
+        }}
+        onChange={(e) => processFiles(e, false)}
+      />
+      <input
+        type="file"
+        hidden
+        multiple
+        aria-label="Select service files"
+        ref={config}
+        onChange={(e) => processFiles(e, true)}
+      />
+      {project && (
+        <Workspace
+          key={project.key}
+          project={project}
+          open={load}
+          choose={() => directory.current?.click()}
+          attach={() => config.current?.click()}
+          hasServer={hasServer}
+          recent={recent}
+          error={setMessage}
+        />
+      )}
+      {progress && (
+        <div className="loading" role="status">
+          <img src="/stack-to-source.svg" alt="Stack to Source" />
+          <span>
+            <LoaderCircle size={17} />
+            {progress}
+          </span>
+          {project && (
+            <button
+              className="btn"
+              onClick={() => {
+                job.current?.abort()
+                setProgress('')
+              }}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
+      {message && (
+        <div className="toast panel" role="alert">
+          <TriangleAlert size={18} />
+          <span>{message}</span>
+          {project ? (
+            <button className="icon-btn" onClick={() => setMessage('')} aria-label="Dismiss">
+              <X size={15} />
+            </button>
+          ) : (
+            <button className="btn" onClick={() => load(demo)}>
+              Open demo
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)
