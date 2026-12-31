@@ -6,6 +6,7 @@ import {
   type Role,
   type Link,
   type Pathway,
+  type Proof,
   fileID,
   folderID,
   symbolID,
@@ -17,7 +18,10 @@ import {
 } from '../model'
 import { type Facts, analyzeFile } from './parse'
 import { language } from './filter'
-import { HttpIndex } from './http'
+import { HttpIndex, type Binding } from './http'
+import { ProxyIndex } from './nginx'
+import { starts } from './systemd'
+import { inferJourneys, type Query, type EventBinding } from './journeys'
 
 export type BuildRequest = {
   title: string
@@ -172,7 +176,9 @@ function configService(input: Input) {
   if (input.external) return name.replace(/\.[^.]+$/, '') || 'config'
 }
 function portFrom(input: Input) {
-  const bind = input.text.match(/^\s*ExecStart=.*?\s(?:--bind|-b)[= ](?:[\w.-]+:)?(\d{2,5})\b/im)?.[1]
+  const bind = input.path.endsWith('.service')
+    ? starts(input.path, input.text).find((s) => s.port)?.port
+    : undefined
   if (bind) return bind
   return input.text.match(
     /^\s*(?:listen\s+(?:[\w.]+:)?|port\s*(?:=\s*)?|ExecStart=.*?--port[ =])(\d{2,5})\b/im,
@@ -193,6 +199,7 @@ export function buildModel(request: BuildRequest): Model {
     links,
     sample,
     paths: request.paths || [],
+    journeys: [],
     warnings,
     noteKey: request.noteKey,
   }
@@ -260,14 +267,24 @@ export function buildModel(request: BuildRequest): Model {
   }
   const analysis = new Map<string, Facts>()
   const symbols = new Map<string, Item[]>()
-  const tables = new Map<string, Item | null>()
+  const tables = new Map<string, Item[]>()
   const http = new HttpIndex()
+  const proxies = new ProxyIndex()
+  const addresses: { owner: string; file: string; line: number }[] = []
+  const queries: Query[] = []
+  const events: EventBinding[] = []
   const dirs = [...byDir].sort(([a], [b]) => b.length - a.length)
   for (const input of inputs) {
     const { path } = input
     if (!path || files.has(path)) continue
     const text = input.text.replaceAll('\r\n', '\n')
     files.set(path, text)
+    if (
+      input.external ||
+      /\.(?:conf|nginx)$/i.test(path) ||
+      /nginx|sites-enabled|sites-available/i.test(path)
+    )
+      proxies.add(path, text)
     const parts = path.split('/'),
       name = parts.pop()!,
       top = parts[0]
@@ -352,8 +369,11 @@ export function buildModel(request: BuildRequest): Model {
         })
         syms.push(item)
         if (d.type === 'table' || d.type === 'view') {
-          const name = d.name.toLowerCase()
-          tables.set(name, tables.has(name) ? null : item)
+          for (const key of new Set([d.name, d.qualified || d.name])) {
+            const name = key.toLowerCase()
+            if (!tables.has(name)) tables.set(name, [])
+            tables.get(name)!.push(item)
+          }
         }
       }
     } catch {
@@ -409,12 +429,21 @@ export function buildModel(request: BuildRequest): Model {
     path: string,
     line: number,
     note?: string,
+    supporting?: Proof[],
   ) {
     if (!to || from.id === to.id) return
     const id = [from.id, to.id, kind, label, path, line].join('\t')
     if (seen.has(id)) return
     seen.add(id)
-    links.push({ from: from.id, to: to.id, kind, label, evidence: { file: path, line }, note })
+    links.push({
+      from: from.id,
+      to: to.id,
+      kind,
+      label,
+      evidence: { file: path, line },
+      note,
+      supporting,
+    })
   }
   for (const c of config) {
     const node = items.get(composeID(c))!
@@ -442,7 +471,10 @@ export function buildModel(request: BuildRequest): Model {
       names.push(base.slice(0, -3) + '.ts', base.slice(0, -3) + '.tsx')
     return names.find((k) => files.has(k))
   }
-  const findSymbol = (path: string, name: string) => symbols.get(path)?.find((s) => s.name === name)
+  const findSymbol = (path: string, name: string) => {
+    const matches = symbols.get(path)?.filter((s) => s.name === name)
+    return matches?.length === 1 ? matches[0] : undefined
+  }
   const serviceFor = (key: string, port: string) => {
     const known = services.get(key.toLowerCase())
     if (known) return known
@@ -469,9 +501,9 @@ export function buildModel(request: BuildRequest): Model {
     }
     if (file.lang === 'systemd') {
       const lines = files.get(path)!.split('\n')
-      const working = lines
-        .map((l) => l.match(/^\s*WorkingDirectory\s*=\s*-?["']?([^"']+?)["']?\s*$/)?.[1])
-        .find(Boolean)
+      const commands = new Map(
+        starts(path, files.get(path)!).map((start) => [start.refs[0].line, start]),
+      )
       lines.forEach((line, i) => {
         const m = line.match(/^\s*(Requires|Wants|After|Before|BindsTo|PartOf)\s*=\s*(.+)/i)
         if (m)
@@ -481,12 +513,13 @@ export function buildModel(request: BuildRequest): Model {
             if (other && other !== top)
               link(file, other, 'configured', m[1], path, i + 1, 'systemd unit relationship')
           }
-        const exec = line.match(/^\s*ExecStart\s*=\s*(.+)/)
-        if (!exec) return
-        const args = exec[1].trim().split(/\s+/)
+        const start = commands.get(i + 1)
+        if (!start) return
+        const { command, cwd: working } = start
+        const args = command.trim().split(/\s+/)
         // A service's deployed absolute path may contain the checkout under
         // a different prefix. Prefer explicit working-directory suffixes.
-        const appDir = exec[1].match(/(?:--chdir|--app-dir)(?:\s+|=)["']?([^'"\s]+)/)?.[1]
+        const appDir = command.match(/(?:--chdir|--app-dir)(?:\s+|=)["']?([^'"\s]+)/)?.[1]
         const base = appDir?.startsWith('/') ? appDir : [working, appDir].filter(Boolean).join('/')
         const locateEntry = (spec: string, python: boolean) => {
           const dir = spec.startsWith('/') ? '' : base
@@ -517,6 +550,7 @@ export function buildModel(request: BuildRequest): Model {
               path,
               i + 1,
               'Entry point named by the service unit',
+              start.refs.slice(1),
             )
             break
           }
@@ -532,7 +566,7 @@ export function buildModel(request: BuildRequest): Model {
       scope = dirname(scope)
     }
     localRoots.push('')
-    const bindings = new Map<string, { target: string; name: string }>()
+    const bindings = new Map<string, Binding>()
     for (const imp of facts.imports) {
       const base = absoluteImport(path, imp.spec, python)
       if (!base && !python) continue
@@ -557,11 +591,25 @@ export function buildModel(request: BuildRequest): Model {
         const child = python && b.name !== '*' ? locate(b.name) : undefined
         if (child) {
           link(file, items.get(fileID(child)), 'imports', 'imports', path, imp.line)
-          bindings.set(b.local, { target: child, name: '*' })
-        } else if (target) bindings.set(b.local, { target, name: b.name })
+          bindings.set(b.local, { target: child, name: '*', line: imp.line })
+        } else if (target) bindings.set(b.local, { target, name: b.name, line: imp.line })
       }
     }
-    http.addFile(path, facts, syms, file, bindings)
+    http.addFile(path, facts, syms, file, bindings, findSymbol)
+    for (const trig of facts.triggers) {
+      const bound = bindings.get(trig.handler)
+      const target = findSymbol(bound?.target || path, bound?.name || trig.handler)
+      if (target)
+        events.push({
+          owner: owner(trig.line),
+          target,
+          event: trig.event,
+          label: trig.label,
+          file: path,
+          line: trig.line,
+          importLine: bound?.line,
+        })
+    }
     for (const ref of facts.calls) {
       const [first, method] = ref.name.split('.'),
         bound = bindings.get(first)
@@ -577,18 +625,26 @@ export function buildModel(request: BuildRequest): Model {
         ref.render ? 'renders' : 'calls',
         path,
         ref.line,
+        undefined,
+        bound ? [{ file: path, line: bound.line, label: 'Imported binding' }] : undefined,
       )
     }
     for (const req of facts.requests) http.clients.push({ path, req, from: owner(req.line) })
     for (const query of facts.sql) {
+      const candidates = tables.get(query.name.toLowerCase()) || []
+      const target = candidates.length === 1 ? candidates[0] : undefined
+      queries.push({ owner: owner(query.executeLine), file: path, query, target, candidates })
       link(
-        owner(query.line),
-        tables.get(query.name.toLowerCase()) || undefined,
+        owner(query.executeLine),
+        target,
         'uses',
         'SQL',
         path,
         query.line,
         'Table name matched in SQL',
+        query.line !== query.executeLine
+          ? [{ file: path, line: query.executeLine, label: 'Database call' }]
+          : undefined,
       )
     }
     for (const e of facts.endpoints) {
@@ -598,10 +654,13 @@ export function buildModel(request: BuildRequest): Model {
         : e.kind.startsWith('redis')
           ? 'redis'
           : undefined
+      if (role === 'postgres' || e.kind === 'mysql')
+        addresses.push({ owner: owner(e.line).id, file: path, line: e.line })
       const service =
         serviceFor(e.host, e.port) ||
         (role && ['127.0.0.1', 'localhost'].includes(e.host) ? serviceByRole(role) : undefined)
-      if (!service || service === top) continue
+      if (!service || service === top || (role && e.port && service.port && service.port !== e.port))
+        continue
       const target =
         service.children
           .map((k) => items.get(k)!)
@@ -637,40 +696,54 @@ export function buildModel(request: BuildRequest): Model {
                 path,
                 call.line,
                 'Client configured on line ' + e.line,
+                [{ file: path, line: e.line, label: 'Client configuration' }],
               )
           }
       }
     }
   }
-  http.match(({ path, req, from }, to, label) => {
-    link(from, to, 'request', label, path, req.line, 'Matched HTTP method and path')
-  })
+  model.journeys = inferJourneys(
+    model,
+    http,
+    proxies,
+    queries,
+    events,
+    addresses,
+    (client, endpoint, label, refs) => {
+      link(
+        client.from,
+        endpoint.owner,
+        'request',
+        label,
+        client.path,
+        client.req.line,
+        'Matched HTTP method and path',
+        refs,
+      )
+    },
+  )
   if (!sample && !request.paths) model.paths = traceRequests(model)
   return model
 }
 
-// A source-derived tour shows the matched request, then the statically resolved
-// calls and resources that it reaches. The order is a reading order, not a trace.
+// Keep the compact Pathway format for existing consumers. Each path
+// represents a single branch. All branches and line references live on Journey.
 export function traceRequests(model: Model): Pathway[] {
-  const outgoing = new Map<string, Link[]>()
-  for (const link of model.links) {
-    if (!['calls', 'configured', 'uses', 'request'].includes(link.kind)) continue
-    if (!outgoing.has(link.from)) outgoing.set(link.from, [])
-    outgoing.get(link.from)!.push(link)
-  }
   const traces: Pathway[] = []
   const names = new Set<string>()
-  for (const link of model.links) {
-    if (link.kind !== 'request' || names.has(link.label)) continue
-    const steps = [link.from]
-    const visit = (id: string, depth: number) => {
-      if (depth > 5 || steps.length >= 16 || steps.includes(id)) return
-      steps.push(id)
-      for (const next of outgoing.get(id) || []) visit(next.to, depth + 1)
-    }
-    visit(link.to, 0)
-    names.add(link.label)
-    traces.push({ id: 'route:' + link.label, name: link.label, steps, inferred: true, color: '#8bcaf2' })
+  for (const journey of model.journeys) {
+    if (!journey.matched || names.has(journey.name)) continue
+    const hops = journey.branches[0].hops
+    const deployed = hops.some((h) => h.kind === 'service')
+    const steps = [...new Set(hops.filter((h) => deployed || h.kind !== 'mount').map((h) => h.node))]
+    names.add(journey.name)
+    traces.push({
+      id: 'route:' + journey.name,
+      name: journey.name,
+      steps,
+      inferred: true,
+      color: '#8bcaf2',
+    })
     if (traces.length >= 20) break
   }
   return traces

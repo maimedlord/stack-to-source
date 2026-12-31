@@ -3,6 +3,7 @@ import { parser as py } from '@lezer/python'
 import type { SyntaxNode } from '@lezer/common'
 import type { SymbolType } from '../model'
 import { language } from './filter'
+import { SqlCalls, schemaIn, type QueryRef } from './sql'
 
 const ts = js.configure({ dialect: 'ts' })
 const tsx = js.configure({ dialect: 'ts jsx' })
@@ -14,11 +15,31 @@ export function parserFor(lang: string) {
   if (lang === 'JSX' || lang === 'JavaScript') return jsx
 }
 
-export type Definition = { name: string; start: number; end: number; type: SymbolType; detail: string }
+export type Definition = {
+  name: string
+  qualified?: string
+  start: number
+  end: number
+  type: SymbolType
+  detail: string
+}
 export type ImportFact = { spec: string; line: number; bindings: { local: string; name: string }[] }
 export type Ref = { name: string; line: number; render?: boolean }
-export type Http = { method: string; url: string; line: number; owner?: string; router?: string }
-type Mount = { parent: string; child: string; prefix: string | null }
+export type Http = {
+  method: string
+  url: string
+  line: number
+  methodLine?: number
+  handlerLine?: number
+  inline?: EventSource
+  owner?: string
+  router?: string
+  browser?: boolean
+  dynamic?: boolean
+}
+type Mount = { parent: string; child: string; prefix: string | null; line: number }
+type EventSource = { event: string; line: number; label?: string }
+type Trigger = EventSource & { handler: string }
 export type Facts = {
   defs: Definition[]
   imports: ImportFact[]
@@ -27,7 +48,9 @@ export type Facts = {
   mounts: Mount[]
   prefixes: Map<string, string | null>
   requests: Http[]
-  sql: Ref[]
+  prefixLines: Map<string, number>
+  triggers: Trigger[]
+  sql: QueryRef[]
   endpoints: { host: string; port: string; line: number; kind: string }[]
 }
 
@@ -93,11 +116,47 @@ export function analyzeFile(path: string, text: string): Facts {
     mounts: [],
     prefixes: new Map(),
     requests: [],
+    prefixLines: new Map(),
+    triggers: [],
     sql: [],
     endpoints: [],
   }
   const python = lang === 'Python'
   const get = (n: SyntaxNode | null) => (n ? text.slice(n.from, n.to) : '')
+  function jsxEvent(attr: SyntaxNode): EventSource | undefined {
+    const event = get(attr.getChild('JSXIdentifier'))
+    if (!/^on[A-Z]\w+$/.test(event)) return
+    const tag = attr.parent
+    const child = tag?.nextSibling
+    const title =
+      child?.name === 'JSXText' && child.nextSibling?.name === 'JSXCloseTag'
+        ? get(child).trim()
+        : undefined
+    const aria = tag
+      ?.getChildren('JSXAttribute')
+      .find((a) => get(a.getChild('JSXIdentifier')) === 'aria-label')
+    const label = title || (aria && get(aria).match(/=\s*["']([^'"]+)["']/)?.[1])
+    return { event, line: lineAt(attr.from), label: label?.replace(/\s+/g, ' ').slice(0, 64) }
+  }
+  function inlineEvent(call: SyntaxNode): EventSource | undefined {
+    let callback = false
+    for (let node = call.parent; node; node = node.parent) {
+      if (node.name === 'FunctionDeclaration' || node.name === 'MethodDeclaration') break
+      if (node.name === 'ArrowFunction' || node.name === 'FunctionExpression') {
+        if (callback) break
+        callback = true
+      }
+      if (!callback) continue
+      if (node.name === 'JSXAttribute') return jsxEvent(node)
+      if (node.name === 'CallExpression') {
+        if (!/\.addEventListener$/.test(get(node.firstChild))) break
+        const name = get(node.getChild('ArgList')?.firstChild?.nextSibling || null).match(
+          /^["']([\w:-]+)["']$/,
+        )
+        if (name) return { event: name[1], line: lineAt(node.from) }
+      }
+    }
+  }
   function define(name: string, type: SymbolType, start: number, end: number, detail = '') {
     if (!name || info.defs.length >= 1500) return
     info.defs.push({
@@ -110,6 +169,9 @@ export function analyzeFile(path: string, text: string): Facts {
   }
   if (parser) {
     const tree = parser.parse(text)
+    const sql = /\b(?:select|delete|update|insert|replace)\b/i.test(text)
+      ? new SqlCalls(get, lineAt)
+      : undefined
     tree.iterate({
       enter(ref) {
         const t = ref.name
@@ -117,6 +179,10 @@ export function analyzeFile(path: string, text: string): Facts {
           !declarations[t] &&
           ![
             'CallExpression',
+            'AssignStatement',
+            'AssignmentExpression',
+            'ParamList',
+            'JSXAttribute',
             'ImportStatement',
             'ImportDeclaration',
             'JSXOpenTag',
@@ -126,6 +192,21 @@ export function analyzeFile(path: string, text: string): Facts {
           return
         const n = ref.node
         const line = lineAt(n.from)
+        if (t === 'AssignStatement' || t === 'VariableDeclaration' || t === 'AssignmentExpression')
+          sql?.assignment(n)
+        if (t === 'ParamList')
+          for (let child = n.firstChild; child; child = child.nextSibling) {
+            if (child.name === 'VariableDefinition' || child.name === 'VariableName') sql?.shadow(child)
+          }
+        if (t === 'JSXAttribute') {
+          const event = jsxEvent(n)
+          const raw = get(n.getChild('JSXEscape'))
+          const direct =
+            raw.match(/^\{\s*([\w$]+)\s*\}$/) ||
+            raw.match(/^\{\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>\s*(?:await\s+)?([\w$]+)\s*\(/)
+          if (event && direct) info.triggers.push({ ...event, handler: direct[1] })
+          return
+        }
         if (t === 'ImportDeclaration' || t === 'ImportStatement') {
           info.imports.push(...parseImport(get(n), line, python))
           return false
@@ -143,33 +224,50 @@ export function analyzeFile(path: string, text: string): Facts {
           )
           const decorated = n.parent?.name === 'DecoratedStatement' ? n.parent : n
           const start = lineAt(decorated.from)
-          const dec = text.slice(decorated.from, n.from)
-          const route = dec.match(
-            /@[\w.]+\.(get|post|put|patch|delete|options|head)\s*\(\s*["']([^"']+)/i,
-          )
-          const router = route?.[0].slice(1).split('.')[0]
-          if (route)
-            info.routes.push({
-              method: route[1].toUpperCase(),
-              url: route[2],
-              router,
-              line: start,
-              owner: name,
-            })
+          const declared: Http[] = []
+          for (const decorator of decorated.getChildren('Decorator')) {
+            const raw = get(decorator)
+            const route = raw.match(
+              /^@([\w.]+)\.(get|post|put|patch|delete|options|head|route|api_route)\s*\(\s*(?:path\s*=\s*)?["']([^"']+)["']\s*(?=[,)])/i,
+            )
+            if (!route) continue
+            const [, router, verb, url] = route
+            let methods = [verb.toUpperCase()]
+            if (/^(?:api_)?route$/i.test(verb)) {
+              if (/\bmethods\s*=/.test(raw)) {
+                const list = raw.match(
+                  /\bmethods\s*=\s*[\[(]((?:\s*["'](?:get|post|put|patch|delete|options|head)["']\s*,?\s*)+)[\])]/i,
+                )
+                if (!list) continue
+                methods = [...list[1].matchAll(/["'](\w+)["']/g)].map((m) => m[1].toUpperCase())
+              } else methods = ['GET']
+            }
+            for (const method of methods)
+              declared.push({
+                method,
+                url,
+                router,
+                line: lineAt(decorator.from),
+                handlerLine: line,
+                owner: name,
+              })
+          }
+          info.routes.push(...declared)
           const end = lineAt(Math.max(n.from, n.to - 1))
           define(
             name,
-            route ? 'route' : declarations[t],
+            declared.length ? 'route' : declarations[t],
             start,
             end,
-            route ? route[1].toUpperCase() + ' ' + route[2] : lines[line - 1]?.trim().slice(0, 190),
+            declared.map((r) => r.method + ' ' + r.url).join(' · ') ||
+              lines[line - 1]?.trim().slice(0, 190),
           )
         } else if (t.startsWith('JSX')) {
           const name = get(n.getChild('JSXIdentifier'))
           if (/^[A-Z]/.test(name)) info.calls.push({ name, line, render: true })
         } else if (t === 'CallExpression') {
           const name = get(n.firstChild).slice(0, 240)
-          if (!/^[\w$]+(?:\.[\w$]+)*$/.test(name)) return
+          if (!/^[\w$]+(?:\.[\w$]+)*$/.test(name) && !name.endsWith('.addEventListener')) return
           if (python && (/^(?:fastapi\.)?APIRouter$/.test(name) || name.endsWith('.include_router'))) {
             // Read keyword arguments directly from the syntax tree. An unknown
             // expression is distinct from an omitted (empty) prefix.
@@ -191,46 +289,104 @@ export function analyzeFile(path: string, text: string): Facts {
               const target = keyword('router') || args[0]
               const child = target && get(target)
               if (child && /^\w+(?:\.\w+)*$/.test(child))
-                info.mounts.push({ parent: name.slice(0, -'.include_router'.length), child, prefix })
+                info.mounts.push({
+                  parent: name.slice(0, -'.include_router'.length),
+                  child,
+                  prefix,
+                  line,
+                })
             } else if (n.parent?.name === 'AssignStatement') {
               const target = get(n.parent.getChild('VariableName'))
-              if (target) info.prefixes.set(target, prefix)
+              if (target) {
+                info.prefixes.set(target, prefix)
+                if (expr) info.prefixLines.set(target, lineAt(expr.from))
+              }
             }
           }
+          sql?.call(n, name)
           const raw = text.slice(n.from, Math.min(n.to, n.from + 640))
-          const arg = raw.match(/\(\s*['"`]([^'"`]+)['"`]/)?.[1]
-          if (arg && (name === 'require' || name === 'import'))
+          const argList = n.getChild('ArgList')
+          const first = argList?.firstChild?.nextSibling
+          const literal = first?.name === 'BinaryExpression' ? first.firstChild : first
+          const arg =
+            literal && ['String', 'TemplateString'].includes(literal.name)
+              ? get(literal).match(/^["'`]([^"'`]*)["'`]$/)?.[1]
+              : undefined
+          if (arg && first === literal && (name === 'require' || name === 'import'))
             info.imports.push({ spec: arg, line, bindings: [] })
           const m = name.match(/^(app|server|router)\.(get|post|put|delete|patch|options|head)$/i)
-          if (arg && m && !python && arg.startsWith('/')) {
+          if (arg && first === literal && m && !python && arg.startsWith('/')) {
             const handler = raw.match(/['"`]\s*,\s*([\w$]+)\s*\)/)?.[1]
-            info.routes.push({ method: m[2].toUpperCase(), url: arg, line, owner: handler })
+            info.routes.push({
+              method: m[2].toUpperCase(),
+              url: arg,
+              line,
+              owner: handler,
+              router: m[1],
+            })
             if (!handler) define(m[2].toUpperCase() + ' ' + arg, 'route', line, lineAt(n.to - 1))
           }
+          if (!python && /^(?:app|router|server)\.use$/.test(name)) {
+            const mount = raw.match(/\.use\(\s*(?:["'](\/[^'"]*)["']\s*,\s*)?([\w$]+)\s*\)/)
+            if (mount)
+              info.mounts.push({
+                parent: name.split('.')[0],
+                child: mount[2],
+                prefix: (mount[1] || '').replace(/\/$/, ''),
+                line,
+              })
+          }
+          if (!python && name.endsWith('.addEventListener') && arg) {
+            const h = raw.match(/["']\s*,\s*([\w$]+)\s*[,)]/)
+            if (h) info.triggers.push({ event: arg, handler: h[1], line })
+          }
           if (
-            arg &&
-            /^(?:fetch|(?:axios|http|requests|client|httpx)\.(?:get|post|put|patch|delete))$/.test(name)
+            /^(?:(?:window\.)?fetch|(?:axios|http|requests|client|httpx)\.(?:get|post|put|patch|delete|options|head))$/.test(
+              name,
+            )
           ) {
-            const method =
-              name === 'fetch' ? raw.match(/method\s*:\s*["'](\w+)/i)?.[1] || 'GET' : name.split('.')[1]
-            info.requests.push({ method: method.toUpperCase(), url: arg.split('?')[0], line })
+            const fetch = name === 'fetch' || name === 'window.fetch'
+            let method = fetch ? 'GET' : name.split('.')[1].toUpperCase()
+            let methodLine: number | undefined
+            if (fetch) {
+              const options = first?.nextSibling?.nextSibling
+              if (options && options.name !== ')') {
+                if (options.name !== 'ObjectExpression') method = '?'
+                else
+                  for (let p = options.firstChild; p; p = p.nextSibling) {
+                    if (p.name === 'Spread' || get(p).startsWith('...')) method = '?'
+                    if (p.name !== 'Property' || !/^["']?method["']?$/.test(get(p.firstChild))) continue
+                    method =
+                      get(p)
+                        .match(/^["']?method["']?\s*:\s*["'](\w+)["']$/)?.[1]
+                        ?.toUpperCase() || '?'
+                    methodLine = lineAt(p.from)
+                  }
+              }
+            }
+            const hasQuery = arg?.includes('?')
+            const url = arg?.split(/[?#]/)[0]
+            if (url && (!python || !fetch))
+              info.requests.push({
+                method,
+                url,
+                line,
+                methodLine,
+                browser: !python,
+                inline: python ? undefined : inlineEvent(n),
+                dynamic: method === '?' || (!hasQuery && first?.name === 'BinaryExpression'),
+              })
           }
           info.calls.push({ name, line })
         }
       },
     })
+    if (sql) info.sql = sql.resolve()
   }
   if (lang === 'SQL') {
-    for (const m of text.matchAll(
-      /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?["`]?(\w+)/gim,
-    )) {
-      const end = text.indexOf(';', m.index)
-      define(
-        m[2],
-        m[1].toUpperCase() === 'TABLE' ? 'table' : 'view',
-        lineAt(m.index + m[0].search(/\S/)),
-        end < 0 ? lines.length : lineAt(end),
-      )
+    for (const d of schemaIn(text, lineAt)) {
+      if (info.defs.length >= 1500) break
+      info.defs.push({ ...d, detail: lines[d.start - 1]?.trim().slice(0, 190) || '' })
     }
   } else if (['systemd', 'INI', 'TOML'].includes(lang)) {
     for (let i = 0; i < lines.length; i++) {
@@ -262,14 +418,6 @@ export function analyzeFile(path: string, text: string): Facts {
     const line = lines[i],
       num = i + 1
     if (/^\s*(\/\/|#|--|\/\*)/.test(line)) continue
-    if (parser && !/^\s*(?:from|import)\b/.test(line)) {
-      for (const q of line.matchAll(
-        /\b(?:FROM|JOIN|UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+["`]?(\w+)/gi,
-      )) {
-        if (/^(?:set|where|the|this|a|that|all)$/i.test(q[1])) continue
-        info.sql.push({ name: q[1], line: num })
-      }
-    }
     for (const u of line.matchAll(
       /\b(https?|rediss?|postgres(?:ql)?|mysql|mongodb):\/\/(?:[^/@\s"'<>]+@)?([\w.-]+)(?::(\d{1,5}))?/gi,
     )) {

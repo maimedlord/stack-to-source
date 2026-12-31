@@ -21,12 +21,41 @@ export type Item = {
   port?: string
   count: number
 }
+// Every step has a primary line and may carry corroborating lines in other files.
+// A branch represents one possible destination, never a runtime event sequence.
+export type Site = { file: string; line: number }
+export type Proof = Site & { label: string }
+export type HopKind =
+  'event' | 'request' | 'proxy' | 'service' | 'mount' | 'handler' | 'call' | 'sql' | 'table' | 'store'
+export type Hop = {
+  kind: HopKind
+  node: string
+  title: string
+  detail: string
+  proof: [Proof, ...Proof[]]
+}
+export type JourneyBranch = {
+  name: string
+  hops: Hop[]
+  gaps: string[]
+  review?: Proof[]
+}
+export type Journey = {
+  id: string
+  name: string
+  method: string
+  url: string
+  matched: boolean
+  branches: JourneyBranch[]
+}
 export type Link = {
   from: string
   to: string
   kind: Relation
   label: string
-  evidence?: { file: string; line: number }
+  evidence?: Site
+  supporting?: Proof[]
+  journeyStep?: number
   note?: string
 }
 export type Pathway = {
@@ -45,6 +74,7 @@ export type Model = {
   links: Link[]
   files: Map<string, string>
   paths: Pathway[]
+  journeys: Journey[]
   sample: boolean
   warnings: string[]
   noteKey?: string

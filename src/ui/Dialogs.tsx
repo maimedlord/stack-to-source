@@ -515,7 +515,7 @@ export function Help({ close, model }: Close & { model: Model }) {
             ['+  −', 'Zoom in and out'],
             ['0 or F', 'Fit the whole system'],
             ['Alt ← / →', 'View history'],
-            ['[   ]', 'Previous or next feature step'],
+            ['[   ]', 'Previous or next journey step'],
             ['Esc', 'Close or clear the selection'],
           ].map(([key, desc]) => (
             <div key={key}>
@@ -529,9 +529,9 @@ export function Help({ close, model }: Close & { model: Model }) {
           How to read connections
         </h3>
         <p>
-          Select a line or label for its references. Connections come from static source and
-          configuration. Feature paths show a chosen sequence of stops. They do not record live
-          execution.
+          Open a request in <b>Request journeys</b> to follow its route. Choose a destination, then
+          select a step to see the lines that support it. A partial journey lists missing or ambiguous
+          evidence. The map uses files and records no live traffic.
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.
