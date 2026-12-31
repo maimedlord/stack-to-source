@@ -1,4 +1,6 @@
 import { CopyButton } from './Source'
+import { ZoomSpeedPicker } from './ZoomSpeed'
+import type { StepLink } from '../map/guided'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -48,6 +50,38 @@ const kinds = {
   store: ['Data store', Database, 'Data'],
 } as const
 
+function hopLabel(a: Hop, b: Hop) {
+  return a.kind === 'service'
+    ? 'Start'
+    : a.kind === 'proxy'
+      ? 'Proxy'
+      : b.kind === 'handler' && a.kind === 'request'
+        ? 'HTTP'
+        : kinds[b.kind][2]
+}
+
+// A path may include a browser-to-proxy hop that is only present in the
+// inferred journey, or an arbitrary pair of stops with no source connection.
+export function pathConnection(model: Model, links: Link[], from: string, to: string): StepLink {
+  const direct = links.find((l) => l.from === from && l.to === to)
+  if (direct) return direct
+  for (const journey of model.journeys) {
+    for (const { hops } of journey.branches) {
+      const index = hops.findIndex((hop, i) => hop.node === from && hops[i + 1]?.node === to)
+      if (index >= 0) return { from, to, label: hopLabel(hops[index], hops[index + 1]) }
+    }
+  }
+  const joins = (a: string, b: string) =>
+    links.find(
+      (l) =>
+        contains(model, l.from, a) &&
+        contains(model, l.to, b) &&
+        !contains(model, l.from, b) &&
+        !contains(model, l.to, a),
+    )
+  return joins(from, to) ?? joins(to, from) ?? { from, to, label: 'Path order', orderOnly: true }
+}
+
 // Derive the route overlay from this particular chain. A raw client-to-handler
 // link would visually bypass the gateway, and sibling SQL calls are unrelated.
 export function journeyMap(view: JourneyView) {
@@ -63,14 +97,7 @@ export function journeyMap(view: JourneyView) {
     const a = hops[i - 1],
       b = hops[i]
     if (a.node === b.node) continue
-    const label =
-      a.kind === 'service'
-        ? 'Start'
-        : a.kind === 'proxy'
-          ? 'Proxy'
-          : b.kind === 'handler' && a.kind === 'request'
-            ? 'HTTP'
-            : kinds[b.kind][2]
+    const label = hopLabel(a, b)
     links.push({
       from: a.node,
       to: b.node,
@@ -313,6 +340,7 @@ export function JourneyPanel({
             {current.name}
           </div>
         )}
+        <ZoomSpeedPicker />
         <div className="journey-controls">
           {index < 0 ? (
             <button className="btn primary" onClick={() => next(0)}>
@@ -421,28 +449,51 @@ export function JourneyPanel({
     </div>
   )
 }
-export function CompactJourney({ view, jump, read, expand }: ViewProps & { expand: () => void }) {
-  const { journey, branch, index } = view
-  const { hops } = journey.branches[branch]
-  const step = hops[index]
-  const r = step?.proof[0]
+export function CompactJourney({
+  view,
+  jump,
+  read,
+  expand,
+  showPath,
+  model,
+}: Omit<ViewProps, 'view'> & {
+  view: JourneyView | { kind: 'path'; path: Pathway; index: number }
+  expand: () => void
+  model: Model
+  showPath: (path: Pathway, index: number) => void
+}) {
+  const { index } = view
+  const branch = view.kind === 'journey' ? view.journey.branches[view.branch] : undefined
+  const step = branch?.hops[index]
+  const item = view.kind === 'path' ? model.items.get(view.path.steps[index]) : undefined
+  const count = view.kind === 'path' ? view.path.steps.length : branch!.hops.length
+  const name = view.kind === 'path' ? view.path.name : view.journey.name
+  const r = step?.proof[0] ?? (item?.file ? { file: item.file, line: item.span?.start ?? 1 } : undefined)
+  const go = (index: number) =>
+    view.kind === 'path' ? showPath(view.path, index) : jump(view.journey, index, view.branch)
+  const kind = view.kind === 'path' ? 'Feature path' : 'Request journey'
   return (
-    <div className="compact-journey panel" aria-label="Journey controls">
+    <div className="compact-journey panel" aria-label={kind + ' controls'}>
       <button
         className="icon-btn"
         title="Previous step"
         aria-label="Previous step"
         disabled={index < 0}
-        onClick={() => jump(journey, index - 1, branch)}
+        onClick={() => go(index - 1)}
       >
         <ArrowLeft size={16} />
       </button>
-      <button className="compact-name" title="Show journey" onClick={expand}>
+      <button
+        className="compact-name"
+        title={view.kind === 'path' ? 'Show path' : 'Show journey'}
+        onClick={expand}
+      >
         <small>
-          {step ? index + 1 + ' / ' + hops.length + ' · ' + kinds[step.kind][0] : 'Request journey'}
+          {index >= 0 ? index + 1 + ' / ' + count + ' · ' + (step ? kinds[step.kind][0] : name) : kind}
         </small>
-        <b>{step?.title || journey.name}</b>
+        <b>{step?.title || item?.name || name}</b>
       </button>
+      <ZoomSpeedPicker compact />
       {r && (
         <button
           className="icon-btn"
@@ -455,8 +506,8 @@ export function CompactJourney({ view, jump, read, expand }: ViewProps & { expan
       <button
         className="icon-btn"
         aria-label="Next step"
-        disabled={index === hops.length - 1}
-        onClick={() => jump(journey, index + 1, branch)}
+        disabled={index === count - 1}
+        onClick={() => go(index + 1)}
       >
         <ArrowRight size={16} />
       </button>

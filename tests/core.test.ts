@@ -6,6 +6,7 @@ import { analyzeFile } from '../src/analysis/parse'
 import { eligible } from '../src/analysis/filter'
 import { at, bounds, createScene, focus, home, middle, sheet, transform, world } from '../src/map/layout'
 import { interpolate } from '../src/map/useCamera'
+import { guidedFrame, moveDuration, planMove } from '../src/map/guided'
 import { fileID, symbolID, serviceID } from '../src/model'
 const root = 'examples/marketplace/'
 const inputs = readdirSync(root, { recursive: true, withFileTypes: true })
@@ -37,6 +38,60 @@ test('sample links requests, calls, configuration and SQL back to real source', 
       link.evidence && demo.files.get(link.evidence.file)?.split('\n')[link.evidence.line - 1]?.trim(),
     )
   }
+})
+test('guided moves hold both services in frame, then return to the exact target', () => {
+  const from = symbolID('web/pages/Cart.tsx', 'checkout')
+  const to = fileID('nginx/nginx.conf')
+  const link = { from, to, label: 'HTTP' }
+  for (const s of [
+    { w: 1008, h: 650 },
+    { w: 320, h: 490 },
+    { w: 390, h: 760 },
+  ]) {
+    const scene = createScene(demo, s.w < 600)
+    const a = focus(scene, from, s, 8)
+    const b = focus(scene, to, s, 12)
+    const plan = planMove(scene, s, a, b, link)
+    assert.ok(plan.context)
+    const { edge, view } = plan.context
+    assert.equal(edge.from, serviceID('web'))
+    assert.equal(edge.to, serviceID('nginx'))
+    assert.ok(view.z < Math.min(a.z, b.z))
+    for (const id of [edge.from, edge.to]) {
+      const rect = transform(bounds(scene, id), view)
+      assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= s.w && rect.y + rect.h <= s.h)
+    }
+    assert.deepEqual(guidedFrame(a, b, plan, 0).from, a)
+    for (const t of [0.35, 0.5, 0.65]) {
+      const frame = guidedFrame(a, b, plan, t)
+      assert.equal(frame.cue?.label, 'HTTP')
+      assert.deepEqual(frame.from, view)
+      assert.deepEqual(frame.to, view)
+    }
+    assert.deepEqual(guidedFrame(a, b, plan, 1).to, b)
+    assert.equal(guidedFrame(a, b, plan, 1).cue, undefined)
+    assert.equal(moveDuration(plan, 'normal'), 1500)
+  }
+})
+test('short moves have no detour and identical camera positions incur no delay', () => {
+  const s = { w: 1024, h: 660 },
+    scene = createScene(demo)
+  const a = focus(scene, fileID('api/services/inventory.py'), s, 1)
+  const stationary = planMove(scene, s, a, a)
+  assert.equal(moveDuration(stationary, 'presentation'), 0)
+  const near = planMove(scene, s, a, { ...a, y: a.y + 40 })
+  assert.ok(moveDuration(near, 'presentation') < 500)
+  assert.ok(moveDuration(near, 'fast') < moveDuration(near, 'slow'))
+  assert.equal(moveDuration(near, 'instant'), 0)
+  const from = symbolID('web/pages/Cart.tsx', 'Cart'),
+    to = symbolID('web/pages/Cart.tsx', 'checkout')
+  const local = planMove(scene, s, focus(scene, from, s, 18), focus(scene, to, s, 8), {
+    from,
+    to,
+    label: 'HTTP',
+  })
+  assert.equal(local.context, undefined)
+  assert.ok(moveDuration(local, 'presentation') < 1500)
 })
 test('one continuous, reversible, cursor-anchored camera at every animation frame', () => {
   const scene = createScene(demo)

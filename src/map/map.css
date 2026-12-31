@@ -417,6 +417,15 @@
   overflow: hidden;
   pointer-events: none;
 }
+.guided-connection,
+.wires:has(.guided-connection) .wire-hit,
+.wires:has(.guided-connection) .wire-label {
+  pointer-events: none;
+}
+.guided-label {
+  font: 700 12px var(--mono);
+  letter-spacing: -0.02em;
+}
 .wire-hit {
   cursor: pointer;
   pointer-events: stroke;

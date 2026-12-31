@@ -19,8 +19,25 @@ import {
   world,
   centerView,
 } from './layout'
+import {
+  guidedFrame,
+  moveDuration,
+  planMove,
+  smooth,
+  type ConnectionCue,
+  type GuidedPlan,
+  type StepLink,
+  type ZoomSpeed,
+} from './guided'
 
-type Tween = { from: Camera; to: Camera; start: number; duration: number; mode: 'zoom' | 'fly' }
+type Tween = {
+  from: Camera
+  to: Camera
+  start: number
+  duration: number
+  mode: 'zoom' | 'fly'
+  plan?: GuidedPlan & { id: string; line?: number }
+}
 const idle: Camera = { x: 0, y: 0, z: 1 }
 const dist = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y)
 const center = (s: Size) => ({ x: s.w / 2, y: s.h / 2 })
@@ -39,7 +56,8 @@ export function interpolate(a: Camera, b: Camera, t: number, s: Size, fly: boole
   const depth = z / (1 + Math.sin(Math.PI * t) ** 2 * pull)
   return centerView({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }, depth, s)
 }
-export function useCamera(scene: Scene) {
+export function useCamera(scene: Scene, speed: ZoomSpeed) {
+  const [cue, setCue] = useState<ConnectionCue>()
   const elem = useRef<HTMLElement>(null)
   const [size, setSize] = useState<Size>({ w: 1, h: 1 })
   const [view, setView] = useState<Camera>(idle)
@@ -63,6 +81,7 @@ export function useCamera(scene: Scene) {
   }, [])
   const stop = useCallback(() => {
     cancelAnimationFrame(raf.current)
+    if (anim.current?.plan) setCue(undefined)
     anim.current = null
   }, [])
   const updateNav = useCallback(
@@ -87,25 +106,71 @@ export function useCamera(scene: Scene) {
     [updateNav],
   )
   const animate = useCallback(
-    (target: Camera, mode: Tween['mode'] = 'fly', ms = 415) => {
+    (target: Camera, mode: Tween['mode'] = 'fly', ms = 415, plan?: Tween['plan']) => {
       stop()
       if (matchMedia('(prefers-reduced-motion: reduce)').matches || ms === 0) {
         paint(target)
         return
       }
-      anim.current = { from: current.current, to: target, start: performance.now(), duration: ms, mode }
+      anim.current = {
+        from: current.current,
+        to: target,
+        start: performance.now(),
+        duration: ms,
+        mode,
+        plan,
+      }
       function step(now: number) {
         const a = anim.current
         if (!a) return
         const t = clamp((now - a.start) / a.duration, 0, 1)
-        const f = mode === 'zoom' ? 1 - (1 - t) ** 3 : t * t * (3 - 2 * t)
-        paint(t === 1 ? a.to : interpolate(a.from, a.to, f, dimensions.current, mode === 'fly'))
+        if (a.plan) {
+          const frame = guidedFrame(a.from, a.to, a.plan, t)
+          setCue(frame.cue)
+          paint(
+            t === 1
+              ? a.to
+              : frame.cue
+                ? frame.from
+                : interpolate(frame.from, frame.to, frame.amount, dimensions.current, !a.plan.context),
+          )
+        } else {
+          const f = mode === 'zoom' ? 1 - (1 - t) ** 3 : smooth(t)
+          paint(t === 1 ? a.to : interpolate(a.from, a.to, f, dimensions.current, mode === 'fly'))
+        }
         if (t < 1) raf.current = requestAnimationFrame(step)
         else anim.current = null
       }
       raf.current = requestAnimationFrame(step)
     },
     [paint, stop],
+  )
+  const cancelGuide = useCallback(() => {
+    if (anim.current?.plan) stop()
+  }, [stop])
+  // Retiming the same tween preserves the current frame and the history entry.
+  useLayoutEffect(() => {
+    const a = anim.current
+    if (!a?.plan) return
+    const duration = moveDuration(a.plan, speed)
+    if (!duration) {
+      stop()
+      paint(a.to)
+      return
+    }
+    const now = performance.now()
+    a.start = now - ((now - a.start) * duration) / a.duration
+    a.duration = duration
+  }, [speed, stop, paint])
+  const guide = useCallback(
+    (id: string, line?: number, edge?: StepLink) => {
+      const size = dimensions.current
+      const target = focus(scene, id, size, line)
+      const plan = { ...planMove(scene, size, current.current, target, edge), id, line }
+      mark()
+      animate(target, 'fly', moveDuration(plan, speed), plan)
+    },
+    [scene, speed, mark, animate],
   )
   const zoom = useCallback(
     (mult: number, pos?: Point, snap = false) => {
@@ -183,12 +248,15 @@ export function useCamera(scene: Scene) {
       if (size.w < 2 || size.h < 2) return
       const prev = dimensions.current
       if (mounted && prev.w === size.w && prev.h === size.h) return
+      const pending = anim.current?.plan
       stop()
       const oldHome = homeCam(),
         wasHome = dist(current.current, oldHome) < 0.5 && Math.abs(current.current.z - oldHome.z) < 1e-4
       dimensions.current = size
       setSize(size)
-      if (!mounted || wasHome) paint(home(scene, size))
+      // A collapsing rail or a resize mid-step should still land on the cited line.
+      if (pending) paint(focus(scene, pending.id, size, pending.line))
+      else if (!mounted || wasHome) paint(home(scene, size))
       else paint(centerView(world(current.current, center(prev)), current.current.z, size))
       back.current = []
       ahead.current = []
@@ -267,6 +335,9 @@ export function useCamera(scene: Scene) {
     up,
     zoom,
     go,
+    guide,
+    cancelGuide,
+    cue,
     reset,
     navigate,
     pan,

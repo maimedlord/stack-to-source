@@ -34,6 +34,7 @@ import {
 import { type WirePack } from '../map/Wires'
 import { accent, NodeIcon, PathIcon } from './icons'
 import { CopyButton } from './Source'
+import { ZoomSpeedPicker } from './ZoomSpeed'
 import { JourneyList, JourneyPanel, ProofCards, type JourneyView, type Jump } from './Journeys'
 
 export type Side =
@@ -394,6 +395,7 @@ function Feature({ path, index, props }: { path: Pathway; index: number; props: 
             </button>
           </div>
         )}
+        <ZoomSpeedPicker />
         <div className="step-nav">
           <button
             disabled={index < 0}
