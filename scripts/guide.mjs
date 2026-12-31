@@ -8,7 +8,7 @@ const sections = []
 let body = marked
   .parse(
     doc
-      .replace(/^\[Start and stop\].+$/m, '')
+      .replace(/<!-- github-only -->[\s\S]*?<!-- \/github-only -->/g, '')
       .replace(/^# Stack to Source$/m, '# Stack to Source user guide'),
   )
   .replaceAll('href="LICENSE"', 'href="/license.txt"')

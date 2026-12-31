@@ -6,7 +6,13 @@ Point at a service and scroll. Its folders, files, functions and source appear i
 
 **[Watch the browser-to-database walkthrough on YouTube (4:40)](https://youtu.be/R45szPvSXZM)**
 
+<!-- github-only -->
+
+[<img src="https://i.ytimg.com/vi/R45szPvSXZM/maxresdefault.jpg" alt="Play Stack to Source's browser-to-database walkthrough on YouTube" width="560">](https://youtu.be/R45szPvSXZM)
+
 [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Chapters and source links](docs/walkthrough.md) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
+
+<!-- /github-only -->
 
 ![The checkout request journey through the web client, Nginx, the API and PostgreSQL](docs/overview.png)
 
