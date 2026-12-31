@@ -1,0 +1,322 @@
+1
+00:00:00,180 --> 00:00:03,610
+When someone checks out,
+where does the stock count change?
+
+2
+00:00:04,260 --> 00:00:08,360
+Under Request journeys, select
+the POST request for checkout.
+
+3
+00:00:08,720 --> 00:00:13,250
+Stack to Source finds nine steps
+just by reading the project files.
+
+4
+00:00:14,240 --> 00:00:17,870
+Open Zoom speed, just above Start journey.
+
+5
+00:00:18,260 --> 00:00:22,750
+Choose Slow to give each move
+up to three seconds.
+
+6
+00:00:23,030 --> 00:00:25,210
+Now click Start journey.
+
+7
+00:00:25,780 --> 00:00:28,980
+The map takes you to the Place order button,
+
+8
+00:00:29,000 --> 00:00:31,590
+right where it calls the checkout function.
+
+9
+00:00:32,090 --> 00:00:35,540
+Press the right bracket key
+to move one step at a time.
+
+10
+00:00:36,610 --> 00:00:39,130
+Here's the request the browser sends
+when you check out.
+
+11
+00:00:39,560 --> 00:00:44,340
+For a closer look at the next connection,
+switch to Presentation.
+
+12
+00:00:45,020 --> 00:00:47,260
+A full move now takes five seconds,
+
+13
+00:00:47,310 --> 00:00:49,570
+and your browser remembers that choice.
+
+14
+00:00:50,820 --> 00:00:52,680
+Press the right bracket again.
+
+15
+00:00:52,750 --> 00:00:55,490
+Watch the map pull back, highlight the link,
+
+16
+00:00:55,500 --> 00:00:57,990
+then zoom in on Nginx.
+
+17
+00:00:59,100 --> 00:01:03,160
+This rule forwards the checkout request
+to the API.
+
+18
+00:01:03,910 --> 00:01:06,440
+Scroll down and click Upstream address
+
+19
+00:01:06,470 --> 00:01:08,420
+to see where the request goes.
+
+20
+00:01:09,120 --> 00:01:13,580
+This line points to the API on port 8000.
+
+21
+00:01:13,790 --> 00:01:17,000
+Close the reader, then advance one step.
+
+22
+00:01:17,260 --> 00:01:21,350
+Follow the highlighted arrow
+from the proxy to the server.
+
+23
+00:01:21,660 --> 00:01:24,980
+The startup command shows
+which Python application
+
+24
+00:01:25,020 --> 00:01:27,460
+listens on that same port.
+
+25
+00:01:28,200 --> 00:01:32,460
+Step five takes us from the service file
+into Python.
+
+26
+00:01:32,730 --> 00:01:36,460
+Here, the application registers
+the checkout router.
+
+27
+00:01:36,880 --> 00:01:41,970
+Advance again to follow that router
+into the routes folder.
+
+28
+00:01:42,350 --> 00:01:45,840
+This is the function that handles
+the checkout request.
+
+29
+00:01:46,240 --> 00:01:50,350
+For each item in the cart, checkout calls
+a function to reserve stock.
+
+30
+00:01:50,870 --> 00:01:55,370
+Press the right bracket to follow that call
+into the inventory file.
+
+31
+00:01:56,950 --> 00:01:59,860
+On the left, you can see
+the line that called it.
+
+32
+00:02:00,160 --> 00:02:04,430
+Step eight shows exactly where
+the stock count changes.
+
+33
+00:02:04,660 --> 00:02:08,820
+This update subtracts
+the quantity in the cart.
+
+34
+00:02:09,740 --> 00:02:13,010
+Click the database call
+to read the full statement.
+
+35
+00:02:14,390 --> 00:02:17,640
+Close the reader and advance
+to the last step.
+
+36
+00:02:18,040 --> 00:02:22,380
+Follow the highlighted SQL connection
+to the database.
+
+37
+00:02:22,900 --> 00:02:24,530
+Here's the products table.
+
+38
+00:02:24,590 --> 00:02:29,680
+This check keeps the stock count
+from dropping below zero.
+
+39
+00:02:30,260 --> 00:02:33,950
+Checkout can also write to a second table.
+
+40
+00:02:34,090 --> 00:02:37,650
+Switch the destination to
+INSERT INTO orders.
+
+41
+00:02:39,660 --> 00:02:42,480
+Let's switch the zoom speed back to Slow.
+
+42
+00:02:43,600 --> 00:02:47,320
+Press the left bracket key
+to go back one step.
+
+43
+00:02:47,990 --> 00:02:50,760
+This time, the move takes three seconds.
+
+44
+00:02:51,020 --> 00:02:52,940
+There's the line that saves the order.
+
+45
+00:02:53,180 --> 00:02:55,120
+Use Copy journey references
+
+46
+00:02:55,130 --> 00:02:58,560
+to keep the file names and line numbers
+for this branch.
+
+47
+00:03:00,950 --> 00:03:03,660
+Press F to return to the map.
+
+48
+00:03:03,980 --> 00:03:09,460
+In Stack to Source, point at the inventory file
+on the API server.
+
+49
+00:03:09,680 --> 00:03:13,160
+Scroll in until you can read the function.
+
+50
+00:03:13,480 --> 00:03:16,010
+Drag to center the stock update.
+
+51
+00:03:16,330 --> 00:03:20,910
+Click Products on the left
+to see how the table is defined.
+
+52
+00:03:21,130 --> 00:03:23,700
+Press F to fit the whole map.
+
+53
+00:03:24,160 --> 00:03:26,870
+You can also start with a connection.
+
+54
+00:03:26,900 --> 00:03:29,320
+Click the SQL label.
+
+55
+00:03:29,500 --> 00:03:33,400
+Scroll through the references
+and choose UPDATE products.
+
+56
+00:03:33,660 --> 00:03:37,240
+That opens the exact line
+in the inventory file.
+
+57
+00:03:37,420 --> 00:03:41,520
+Click Show on map to see
+the rest of the function.
+
+58
+00:03:44,750 --> 00:03:46,360
+Know the function name?
+
+59
+00:03:46,430 --> 00:03:51,180
+Press Ctrl + K, type create_order,
+and press Enter.
+
+60
+00:03:51,580 --> 00:03:54,360
+Select Source to open the file.
+
+61
+00:03:54,660 --> 00:03:58,180
+In Find in file, type INSERT INTO.
+
+62
+00:03:58,460 --> 00:04:01,120
+There's the line that saves the order.
+
+63
+00:04:01,340 --> 00:04:04,480
+Click Show on the map
+to return to that line.
+
+64
+00:04:06,160 --> 00:04:09,500
+To try your own project,
+click Open repository.
+
+65
+00:04:09,730 --> 00:04:13,940
+Choose a folder.
+Here, we'll use the marketplace example.
+
+66
+00:04:14,180 --> 00:04:17,880
+The sidebar lists the paths
+found in the code.
+
+67
+00:04:18,140 --> 00:04:22,030
+Use Attach configuration to add a service
+from outside the folder.
+
+68
+00:04:22,300 --> 00:04:25,500
+Here, that adds a worker for receipts.
+
+69
+00:04:25,830 --> 00:04:29,340
+Click the question mark
+for a list of shortcuts.
+
+70
+00:04:30,550 --> 00:04:34,390
+Try the checkout journey yourself
+in the Orbit Store demo.
+
+71
+00:04:34,640 --> 00:04:37,800
+You'll find Stack to Source on GitHub.
