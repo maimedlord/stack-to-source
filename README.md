@@ -4,7 +4,7 @@
 
 Point at a service and scroll. Its folders, files, functions and source appear in place. Follow a connection to see where a request goes, then zoom back out to see how that code fits into the application. Everything runs locally.
 
-[Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
+[Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Checkout walkthrough](docs/walkthrough.md) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
 
 ![The checkout request journey through the web client, Nginx, the API and PostgreSQL](docs/overview.png)
 
