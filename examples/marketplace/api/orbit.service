@@ -1,0 +1,12 @@
+[Unit]
+Description=Orbit API
+After=network.target
+
+[Service]
+WorkingDirectory=/srv/orbit
+ExecStart=/srv/orbit/.venv/bin/uvicorn api.main:app --port 8000
+Restart=on-failure
+User=orbit
+
+[Install]
+WantedBy=multi-user.target

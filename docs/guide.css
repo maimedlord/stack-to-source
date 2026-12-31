@@ -1,0 +1,269 @@
+:root {
+  color-scheme: dark;
+  background: #101318;
+  color: #c4ced9;
+  font:
+    15.5px/1.72 Inter,
+    system-ui,
+    sans-serif;
+  scroll-padding-top: 84px;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+a {
+  color: #72e2c0;
+  text-underline-offset: 4px;
+}
+a:hover {
+  color: #b6f5e0;
+}
+header {
+  position: sticky;
+  top: 0;
+  background: #14181f;
+  border-bottom: 1px solid #2c323d;
+  z-index: 2;
+}
+header div,
+main {
+  width: min(1140px, 91%);
+  margin: auto;
+}
+header div {
+  display: flex;
+  align-items: center;
+  height: 62px;
+  gap: 16px;
+}
+header a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  gap: 10px;
+}
+header svg {
+  width: 27px;
+  height: 27px;
+}
+header div > span {
+  color: #afbac8;
+  border-left: 1px solid #3b4148;
+  line-height: 19px;
+  padding-left: 16px;
+  font-size: 14px;
+}
+.brand {
+  color: white;
+  font-size: 21px;
+  font-weight: 660;
+  letter-spacing: -0.6px;
+}
+.return {
+  margin-left: auto;
+  font-weight: 580;
+  font-size: 14px;
+  gap: 6px;
+}
+main {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 830px);
+  gap: 5%;
+  padding: 48px 0 85px;
+}
+nav {
+  position: sticky;
+  top: 116px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13.5px;
+}
+nav b {
+  color: #f4f7fb;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+nav a {
+  display: block;
+  color: #a7b5c7;
+  text-decoration: none;
+}
+article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+h3 {
+  font-weight: 620;
+  line-height: 1.28;
+  color: #f7f9fb;
+  letter-spacing: -0.03em;
+}
+h1 {
+  font-size: clamp(30px, 3vw, 38px);
+  margin: 0 0 14px;
+}
+h1 + p {
+  font-size: 17px;
+  color: #b9c7d7;
+  max-width: 75ch;
+  margin-top: 0;
+}
+h2 {
+  margin: 42px 0 16px;
+  border-top: 1px solid #303640;
+  padding-top: 32px;
+  font-size: 25px;
+}
+h3 {
+  margin-top: 28px;
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+strong {
+  font-weight: 600;
+  color: #f2f5fa;
+}
+img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 24px 0;
+  border: 1px solid #323945;
+  border-radius: 11px;
+}
+ul,
+ol {
+  padding-left: 22px;
+}
+li {
+  margin: 0 0 11px;
+  padding-left: 5px;
+}
+li::marker {
+  color: #69d7b8;
+  font-weight: 600;
+}
+code {
+  font:
+    0.9em/1.5 JetBrains,
+    monospace;
+  background: #202732;
+  color: #d7e6fc;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+pre {
+  padding: 15px 18px;
+  background: #0a0d12;
+  border: 1px solid #2f3742;
+  border-radius: 9px;
+  overflow: auto;
+}
+pre code {
+  padding: 0;
+  background: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #9ce7cf;
+  font-size: 13.4px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92em;
+}
+th,
+td {
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid #313844;
+  vertical-align: top;
+}
+th {
+  background: #191e26;
+  color: #e2e7ec;
+  font-weight: 550;
+}
+@media (max-width: 860px) {
+  main {
+    display: block;
+    padding-top: 27px;
+  }
+  nav {
+    position: static;
+    display: flex;
+    flex-flow: row wrap;
+    gap: 6px 20px;
+    padding-bottom: 21px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid #303640;
+  }
+  nav b {
+    width: 100%;
+  }
+  nav a {
+    color: #72e2c0;
+  }
+  header a,
+  nav {
+    font-size: 13px;
+  }
+  h1 + p {
+    font-size: 16px;
+  }
+  th,
+  td {
+    padding: 9px;
+  }
+}
+@media (max-width: 500px) {
+  .brand {
+    font-size: 17px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  header svg {
+    width: 23px;
+    height: 23px;
+  }
+  header div > span {
+    display: none;
+  }
+  header div {
+    gap: 5px;
+  }
+  .return {
+    font-size: 12px;
+  }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    background: #fff;
+  }
+  body * {
+    color: #18212b !important;
+    background-color: transparent !important;
+  }
+  header,
+  nav {
+    display: none;
+  }
+  main {
+    display: block;
+    width: 100%;
+    padding: 0;
+  }
+  pre,
+  tr,
+  img {
+    break-inside: avoid;
+  }
+}
