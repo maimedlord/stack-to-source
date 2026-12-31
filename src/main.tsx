@@ -30,13 +30,15 @@ import { type BuildRequest } from './analysis/build'
 import { MAX_COUNT, MAX_TOTAL } from './analysis/filter'
 import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './workspace'
 import { createScene } from './map/layout'
+import type { StepLink } from './map/guided'
+import { ZoomSpeedProvider, useZoomSpeed } from './ui/ZoomSpeed'
 import { Stage, type MapApi } from './map/Stage'
 import { Rail, type Side } from './ui/Rail'
 import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService } from './ui/Dialogs'
 import { SourceViewer, type SourceTarget } from './ui/Source'
 import './style.css'
 import './map/map.css'
-import { journeyMap, CompactJourney, type Jump } from './ui/Journeys'
+import { journeyMap, pathConnection, CompactJourney, type Jump } from './ui/Journeys'
 import './ui/dialogs.css'
 import './ui/journeys.css'
 
@@ -225,6 +227,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 840 && panel.kind !== 'journey')
   const [full, setFull] = useState(false)
   const camera = useRef<MapApi>(null)
+  const speed = useZoomSpeed()
   const small = () => window.innerWidth < 840
   const close = () => setModal(undefined)
   function save(n: Notes) {
@@ -273,21 +276,31 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   function read(id: string, n?: number) {
     setModal({ kind: 'source', target: { id, line: n } })
   }
-  function locateEvidence(id: string, n: number) {
+  function locateEvidence(id: string, n: number, edge?: StepLink) {
     setSelected(id)
     setLine({ id, n })
-    camera.current?.go(id, n)
+    camera.current?.guide(id, n, edge)
     if (small()) setCollapsed(true)
   }
   const jump: Jump = (journey, index = -1, branch = 0) => {
     const hop = journey.branches[branch].hops[index]
     setPanel({ kind: 'journey', journey, index, branch })
     const ref = hop?.proof[0]
-    if (ref) locateEvidence(fileID(ref.file), ref.line)
-    else {
+    if (ref) {
+      // Only adjacent hops on this branch have a direct journey connection.
+      const edge =
+        panel.kind === 'journey' &&
+        panel.journey === journey &&
+        panel.branch === branch &&
+        panel.index >= 0 &&
+        Math.abs(index - panel.index) === 1
+          ? overlay?.links.find((l) => l.journeyStep === Math.max(index, panel.index))
+          : undefined
+      locateEvidence(fileID(ref.file), ref.line, edge)
+    } else {
       setSelected(undefined)
       setLine(undefined)
-      camera.current?.reset()
+      camera.current?.guide(rootID)
       setCollapsed(false)
       setFull(false)
     }
@@ -297,21 +310,32 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     setLine(undefined)
     const step = path.steps[index]
     setSelected(step)
-    if (step) camera.current?.go(step)
-    else camera.current?.reset()
-    if (small() && step) setCollapsed(true)
+    if (step) {
+      const edge =
+        panel.kind === 'path' &&
+        panel.path === path &&
+        panel.index >= 0 &&
+        Math.abs(index - panel.index) === 1
+          ? pathConnection(
+              model,
+              links,
+              path.steps[Math.min(index, panel.index)],
+              path.steps[Math.max(index, panel.index)],
+            )
+          : undefined
+      camera.current?.guide(step, undefined, edge)
+      if (small()) setCollapsed(true)
+    } else camera.current?.guide(rootID)
   }
   const openDialog = () => setModal({ kind: 'open' })
   const openHelp = () => setModal({ kind: 'help' })
   const openFinder = () => setModal({ kind: 'find' })
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (
-        modal ||
-        e.defaultPrevented ||
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as Element)?.tagName)
-      )
-        return
+      if (modal || e.defaultPrevented) return
+      const target = e.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      if (target instanceof HTMLSelectElement && e.key !== '[' && e.key !== ']') return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         openFinder()
@@ -466,6 +490,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
         )}
         <Stage
           ref={camera}
+          speed={speed}
           location={setLocation}
           scene={scene}
           selected={selected}
@@ -494,9 +519,11 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           full={full}
           toggleFull={() => setFull(!full)}
         />
-        {isHidden && panel.kind === 'journey' && (
+        {isHidden && (panel.kind === 'journey' || panel.kind === 'path') && (
           <CompactJourney
             view={panel}
+            model={model}
+            showPath={showPath}
             jump={jump}
             read={read}
             expand={() => {
@@ -795,4 +822,8 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <ZoomSpeedProvider>
+    <App />
+  </ZoomSpeedProvider>,
+)

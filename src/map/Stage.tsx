@@ -4,6 +4,7 @@ import {
   useState,
   useMemo,
   useImperativeHandle,
+  useLayoutEffect,
   type Ref,
   type MouseEvent,
 } from 'react'
@@ -27,12 +28,14 @@ import {
 import { ancestors, type Link, type Pathway, fileID } from '../model'
 import { type Scene, type Rect, world, transform, sheet, blockRect } from './layout'
 import { useCamera, type Controller } from './useCamera'
+import type { ZoomSpeed } from './guided'
 import { isOpen, Nodes, relationTargets } from './Nodes'
 import { Wires, type WireOptions, type WirePack } from './Wires'
 import { MiniMap } from './MiniMap'
 
 export type MapApi = {
   go: Controller['go']
+  guide: Controller['guide']
   reset: Controller['reset']
   zoom: Controller['zoom']
   navigate: Controller['navigate']
@@ -40,6 +43,7 @@ export type MapApi = {
 }
 type StageProps = {
   scene: Scene
+  speed: ZoomSpeed
   ref: Ref<MapApi>
   selected?: string
   activePath?: Pathway
@@ -157,12 +161,17 @@ function WireMenu({ opts, setOpts }: { opts: WireOptions; setOpts: (o: WireOptio
 }
 export function Stage(props: StageProps) {
   const { scene, links, activePath, selected } = props
-  const camera = useCamera(scene)
+  const camera = useCamera(scene, props.speed)
+  const { cancelGuide } = camera
+  useLayoutEffect(() => {
+    if (!activePath) cancelGuide()
+  }, [activePath, cancelGuide])
   const { size, view, elem, scale } = camera
   useImperativeHandle(
     props.ref,
     () => ({
       go: camera.go,
+      guide: camera.guide,
       zoom: camera.zoom,
       navigate: camera.navigate,
       pan: camera.pan,
@@ -265,6 +274,7 @@ export function Stage(props: StageProps) {
             selected={!activePath ? selected : undefined}
             emphasis={emphasis}
             opts={opts}
+            cue={camera.cue}
             open={props.openWire}
           />
         </>

@@ -515,7 +515,7 @@ export function Help({ close, model }: Close & { model: Model }) {
             ['+  −', 'Zoom in and out'],
             ['0 or F', 'Fit the whole system'],
             ['Alt ← / →', 'View history'],
-            ['[   ]', 'Previous or next journey step'],
+            ['[   ]', 'Previous or next step'],
             ['Esc', 'Close or clear the selection'],
           ].map(([key, desc]) => (
             <div key={key}>
@@ -532,6 +532,11 @@ export function Help({ close, model }: Close & { model: Model }) {
           Open a request in <b>Request journeys</b> to follow its route. Choose a destination, then
           select a step to see the lines that support it. A partial journey lists missing or ambiguous
           evidence. The map uses files and records no live traffic.
+        </p>
+        <p>
+          In a request journey or feature path, choose <b>Zoom speed</b> by the step arrows.
+          <b> Presentation</b> gives you time to see each connection. Choose <b>Instant</b> to jump
+          straight to the next step. The gauge icon opens the same menu in compact view.
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.

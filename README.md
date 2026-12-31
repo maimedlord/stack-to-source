@@ -53,6 +53,16 @@ Choose a destination to follow either operation reached from this handler.
 
 The analyzer builds these journeys from the files. Try opening `examples/marketplace` as a regular folder. It finds the requests without the demo layout or the hand-authored **Feature paths**.
 
+### Adjust the zoom speed
+
+Use **Zoom speed** next to the step controls in **Request journeys** or **Feature paths**. On a phone or with the Explorer closed, tap the gauge icon. Your choice is saved in this browser across projects.
+
+Choose **Normal** (the default, about 1.5 seconds), **Fast** (0.5 seconds), **Slow** (3 seconds) or **Presentation** (5 seconds) for a full move between services. Short moves take less time. **Instant** skips the animation, as does the system's reduced-motion setting.
+
+Try **Presentation** on `POST /api/checkout`. Select **HTTP request**, then press **]**. The map pulls back, highlights the HTTP connection from the web client to Nginx, then zooms in on `proxy_pass`. A dashed **Path order** line in a feature path shows a reading sequence where the map has no direct connection. Skipping steps does not create a new link.
+
+Change speed even during a move. Scroll, pinch or drag to take control of the map. Manual navigation keeps its usual speed.
+
 ### What the evidence means
 
 A journey is a static explanation of a possible path. It cannot tell you which conditions were true during a particular request, whether a transaction committed or which deployment is running. The service startup command identifies the application. Traffic does not pass through systemd.

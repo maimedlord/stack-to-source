@@ -252,7 +252,7 @@ function Face({
   const y = clamp(-box.y + 4, 0, Math.max(0, header - 42))
   const headerWidth = Math.min(box.w - x, Math.max(280, props.size.w - 25))
   if (service) {
-    if (box.w < 145 && header >= 32 && !open)
+    if (box.w < 145 && !open)
       return (
         <div className="tiny-service" style={{ height: header }}>
           {header > 42 && (

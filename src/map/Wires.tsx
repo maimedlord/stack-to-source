@@ -12,6 +12,7 @@ import {
 } from './layout'
 import { colors } from '../ui/icons'
 import { isOpen } from './Nodes'
+import { smooth, type ConnectionCue } from './guided'
 
 export type WireMode = 'all' | 'selection' | 'none'
 export type WireOptions = { mode: WireMode; labels: boolean; motion: boolean }
@@ -149,6 +150,140 @@ export function collectWires(
   return [...pairs.values()]
 }
 
+// A label between adjacent tiles can hide both the line and the arrowhead.
+// In a tight gap, take the line around the pair and put its label on the bend.
+function guidedRoute(a: Rect, b: Rect, width: number, size: Size): Route {
+  const r = anchors(a, b)
+  const A = middle(a),
+    B = middle(b)
+  const across = Math.abs(A.x - B.x) >= (a.w + b.w) / 2 - 1
+  if (r.length >= (across ? width + 24 : 52)) return r
+  if (across) {
+    const top = Math.min(a.y, b.y)
+    const above = top > (size.h > size.w && size.w < 640 ? 156 : 90) || Math.abs(a.h - b.h) > 90
+    const start = { x: A.x, y: a.y + (above ? 0 : a.h) }
+    const end = { x: B.x, y: b.y + (above ? 0 : b.h) }
+    const y = above ? top - 32 : Math.max(start.y, end.y) + 32
+    const bend = (8 * y - start.y - end.y) / 6
+    return {
+      start,
+      end,
+      length: 0,
+      arrow: above ? 90 : -90,
+      d: `M${start.x} ${start.y} C${start.x} ${bend} ${end.x} ${bend} ${end.x} ${end.y}`,
+      label: { x: (A.x + B.x) / 2, y },
+    }
+  }
+  const start = { x: a.x + a.w, y: A.y }
+  const end = { x: b.x + b.w, y: B.y }
+  const x = Math.min(size.w - width / 2 - 8, Math.max(start.x, end.x) + width / 2 + 11)
+  const bend = (8 * x - start.x - end.x) / 6
+  return {
+    start,
+    end,
+    length: 0,
+    arrow: 180,
+    d: `M${start.x} ${start.y} C${bend} ${start.y} ${bend} ${end.y} ${end.x} ${end.y}`,
+    label: { x, y: (A.y + B.y) / 2 },
+  }
+}
+
+function HighlightedConnection({
+  scene,
+  view,
+  size,
+  cue,
+  opts,
+}: {
+  scene: Scene
+  view: Camera
+  size: Size
+  cue: ConnectionCue
+  opts: WireOptions
+}) {
+  const a = transform(bounds(scene, cue.from), view)
+  const b = transform(bounds(scene, cue.to), view)
+  const source = scene.model.items.get(cue.from)!.name
+  const destination = scene.model.items.get(cue.to)!.name
+  const label = cue.label.length > 22 ? cue.label.slice(0, 21) + '…' : cue.label
+  const width = 22 + label.length * 7.25
+  const r = guidedRoute(a, b, width, size)
+  const box = (p: Rect) => `M${p.x} ${p.y}h${p.w}v${p.h}h-${p.w}Z`
+  const ink = cue.orderOnly ? '#b0caff' : '#77f4d0'
+  const travel = smooth(clamp((cue.progress - 0.09) / 0.82, 0, 1))
+  return (
+    <g
+      className="guided-connection"
+      role="img"
+      aria-label={source + ' → ' + destination + ' · ' + cue.label}
+      color={ink}
+    >
+      <path
+        d={box({ x: 0, y: 0, ...size }) + box(a) + box(b)}
+        fillRule="evenodd"
+        fill="#030910"
+        fillOpacity=".58"
+      />
+      {[a, b].map((rect, i) => (
+        <rect
+          key={i}
+          x={rect.x}
+          y={rect.y}
+          width={rect.w}
+          height={rect.h}
+          rx={Math.min(rect.h / 5, rect.w / 18, 14)}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+        />
+      ))}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={r.d} stroke="currentColor" strokeOpacity=".16" strokeWidth="10" />
+        <path
+          d={r.d}
+          stroke="currentColor"
+          strokeWidth="3.2"
+          strokeDasharray={cue.orderOnly ? '4 6' : undefined}
+        />
+        {opts.motion && !cue.orderOnly && (
+          <path
+            d={r.d}
+            pathLength="100"
+            stroke="#fff"
+            strokeWidth="5"
+            strokeDasharray="12 100"
+            strokeDashoffset={-88 * travel}
+          />
+        )}
+        <circle
+          cx={r.start.x}
+          cy={r.start.y}
+          r="4.8"
+          fill="#101923"
+          stroke="currentColor"
+          strokeWidth="2.5"
+        />
+        <path
+          transform={`translate(${r.end.x} ${r.end.y}) rotate(${r.arrow})`}
+          d="M-9 -5 L-1 0 L-9 5"
+          stroke="currentColor"
+          strokeWidth="3.2"
+        />
+      </g>
+      {opts.labels && (
+        <g
+          transform={`translate(${clamp(r.label.x, width / 2 + 8, size.w - width / 2 - 8)} ${r.label.y})`}
+        >
+          <rect x={-width / 2} y="-13" width={width} height="26" rx="7" fill="currentColor" />
+          <text className="guided-label" y="4" textAnchor="middle" fill="#0a2521">
+            {label}
+          </text>
+        </g>
+      )}
+    </g>
+  )
+}
+
 export function Wires({
   scene,
   view,
@@ -157,6 +292,7 @@ export function Wires({
   selected,
   emphasis,
   opts,
+  cue,
   open,
 }: {
   scene: Scene
@@ -166,10 +302,12 @@ export function Wires({
   selected?: string
   emphasis?: Set<string>
   opts: WireOptions
+  cue?: ConnectionCue
   open: (pack: WirePack) => void
 }) {
   if (opts.mode === 'none' || (opts.mode === 'selection' && !selected && !emphasis)) return null
   const groups = collectWires(scene, view, links, selected, emphasis)
+  const strength = cue ? smooth(Math.min(1, cue.progress * 5, (1 - cue.progress) * 5)) : 0
   const placed: Rect[] = []
   const dense = groups.length > 7 && !selected && !emphasis
   let drawn = 0
@@ -227,7 +365,7 @@ export function Wires({
           const weight = broad || detailed ? 1.75 : 1.25
           const radius = broad ? 3.7 : 2.7
           return (
-            <g className="wire" key={key} opacity={opacity} style={{ color }}>
+            <g className="wire" key={key} opacity={opacity * (1 - strength)} style={{ color }}>
               <g className="wire-ink" fill="none" stroke="currentColor">
                 <path d={r.d} strokeWidth={weight} strokeOpacity={detailed ? 0.99 : 0.75} />
                 {opts.motion && broad && (
@@ -297,6 +435,11 @@ export function Wires({
             </g>
           )
         })}
+      {cue && (
+        <g opacity={strength}>
+          <HighlightedConnection scene={scene} view={view} size={size} cue={cue} opts={opts} />
+        </g>
+      )}
     </svg>
   )
 }
