@@ -4,9 +4,9 @@
 
 Point at a service and scroll. Its folders, files, functions and source appear in place. Follow a connection to see where a request goes, then zoom back out to see how that code fits into the application. Everything runs locally.
 
-[Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Map a repository](#map-a-repository) · [License](#license)
+[Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
 
-![An overview of Orbit Store with Nginx, a web client, an API, PostgreSQL and Redis](docs/overview.png)
+![The checkout request journey through the web client, Nginx, the API and PostgreSQL](docs/overview.png)
 
 ## Start and stop
 
@@ -20,7 +20,7 @@ npm run build
 npm start
 ```
 
-Open [the local map](http://127.0.0.1:4173/) in a browser. The viewer starts with Orbit Store, an example application with 18 files and three guided feature paths. It needs no cloud account, API key, database or running copy of the application you want to explore. Press **Ctrl+C** in the server terminal to stop it.
+Open [the local map](http://127.0.0.1:4173/) in a browser. The viewer starts with Orbit Store, an example application with 18 files, three automatically detected requests and three guided feature paths. It needs no cloud account, API key, database or running copy of the application you want to explore. Press **Ctrl+C** in the server terminal to stop it.
 
 On Linux or WSL, `./start.sh` also works directly after cloning. It installs missing dependencies, builds when needed and starts the viewer. Use `./start.sh --stop` to stop that instance from another terminal. If the default port is busy, use `./start.sh --port 4174` and `./start.sh --stop --port 4174`.
 
@@ -28,12 +28,38 @@ On Linux or WSL, `./start.sh` also works directly after cloning. It installs mis
 
 1. Point at **API server → services → inventory.py** and scroll in. Keep the pointer over the file. The SQL that updates stock becomes readable inside `reserve_stock`.
 2. Under **Connections here**, follow `checkout` to its caller or `products` to the corresponding database table. Click a connection to inspect the lines that explain it.
-3. Press **F** to fit the whole map. Select **Checkout → Start path**. Press **]** to follow the cart through the proxy and backend to the order record. Press **[** to go back.
+3. Press **F** to fit the whole map. Under **Request journeys**, select **POST /api/checkout → Start journey**. Press **]** to follow the request or **[** to go back.
 4. Open the project menu and select **Explore this app**. Search for `readBrowserFiles` to see how Stack to Source reads a folder.
 
-![The same map zoomed into reserve_stock, with its caller and the products table beside the code](docs/source.png)
+## Request journeys
 
-The example in `examples/marketplace` is designed for reading. Its starting layout and three tours are curated. Opening that directory as a new repository uses the same automatic layout and analysis as any other project.
+Open a request in the Explorer to see what the imported files can establish about its path. The map highlights one destination at a time. Select a step to zoom to its primary line. Each reference under that step opens the source reader at the cited line. **Show on map** returns to the same journey.
+
+In Orbit Store, the **Place order** button calls `checkout`. The browser sends `POST /api/checkout`. The Nginx location forwards it to an upstream on port 8000. The systemd unit shows which Python application starts on that port. The application registers a router that handles the request.
+
+Choose a destination to follow either operation reached from this handler.
+
+| Destination | Function | SQL | Schema |
+| --- | --- | --- | --- |
+| Update stock | `reserve_stock` | `api/services/inventory.py:8` | `postgres/schema.sql:1` |
+| Create the order | `create_order` | `api/services/orders.py:8` | `postgres/schema.sql:8` |
+
+![The checkout journey focused on the stock update, with its database call and configuration references](docs/source.png)
+
+- Click a file, function or table to find requests that touch it. For example, inspecting `orders` opens the order branch when you choose checkout.
+- Use **Copy journey references** to copy the selected branch's steps and file locations. The list includes any gaps and possible matches for review. It omits source snippets. Check the names and paths before sharing.
+- A **Partial journey** explains missing or conflicting evidence. Inspect candidate references or choose **Attach configuration** to add a missing proxy configuration, service file or SQL schema. The viewer rescans the files and returns to the request.
+- On a phone, open the Explorer to select a journey. Tap the compact step title to reopen the list, or the code icon to read the current line.
+
+The analyzer builds these journeys from the files. Try opening `examples/marketplace` as a regular folder. It finds the requests without the demo layout or the hand-authored **Feature paths**.
+
+### What the evidence means
+
+A journey is a static explanation of a possible path. It cannot tell you which conditions were true during a particular request, whether a transaction committed or which deployment is running. The service startup command identifies the application. Traffic does not pass through systemd.
+
+The analyzer recognizes common JS/TS event handlers, `fetch` and method-based HTTP clients, local and loopback URLs, Nginx prefix and exact locations, single upstreams, systemd startup commands, Python route decorators, FastAPI routers and common Express registrations. It follows resolvable calls into database APIs and matches SQL names against `CREATE TABLE` and `CREATE VIEW` statements.
+
+Runtime URLs, complex rewrites, middleware, generated queries, ORM mappings and dynamic imports can leave gaps. Include the client, backend, deployment files and schema together for the best results. The Explorer shows up to 250 requests. Traversal stops after 14 levels, 650 visits or 48 destinations per request and reports when a limit is reached.
 
 ## Map a repository
 
@@ -73,7 +99,7 @@ Open [the map on port 4174](http://127.0.0.1:4174/). Replace the example paths w
 | Zoom in or out | **+** or **−** |
 | Fit the system | **F** or **0** |
 | Revisit a view | **Alt+←** or **Alt+→** |
-| Step through a feature | **[** or **]** |
+| Step through a request journey or feature | **[** or **]** |
 | Clear a selection or close a panel | **Esc** |
 
 The Explorer and breadcrumbs track your position. The minimap shows the area in view. Change connection visibility from the **Connections** menu. The **?** button also opens the [illustrated guide](http://127.0.0.1:4173/guide).

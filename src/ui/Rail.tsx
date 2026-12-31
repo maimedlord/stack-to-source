@@ -34,13 +34,16 @@ import {
 import { type WirePack } from '../map/Wires'
 import { accent, NodeIcon, PathIcon } from './icons'
 import { CopyButton } from './Source'
+import { JourneyList, JourneyPanel, ProofCards, type JourneyView, type Jump } from './Journeys'
 
 export type Side =
+  | JourneyView
   | { kind: 'explore' }
   | { kind: 'inspect'; id: string }
   | { kind: 'path'; path: Pathway; index: number }
   | { kind: 'wire'; pack: WirePack }
 type Props = {
+  jump: Jump
   model: Model
   panel: Side
   location: string
@@ -196,6 +199,7 @@ function ListItem({ item, props, subtitle }: { item: Item; props: Props; subtitl
 
 function Evidence({ link, props, base }: { link: Link; props: Props; base?: string }) {
   const { model, read } = props
+  const [open, setOpen] = useState(false)
   const a = model.items.get(link.from)!,
     b = model.items.get(link.to)!
   const out = base ? contains(model, base, link.from) : true
@@ -240,6 +244,18 @@ function Evidence({ link, props, base }: { link: Link; props: Props; base?: stri
           {text && <code>{text}</code>}
         </button>
       )}
+      {link.supporting?.length ? (
+        <details className="related-lines" onToggle={(e) => setOpen(e.currentTarget.open)}>
+          <summary>
+            {link.supporting.length} supporting {link.supporting.length === 1 ? 'line' : 'lines'}
+          </summary>
+          {open && (
+            <div className="hop-proof review-lines">
+              <ProofCards model={model} read={read} refs={link.supporting} />
+            </div>
+          )}
+        </details>
+      ) : null}
     </div>
   )
 }
@@ -307,6 +323,7 @@ function Inspector({ props, item }: { props: Props; item: Item }) {
           Start feature path
         </button>
       </div>
+      <JourneyList model={model} jump={props.jump} focus={item.id} />
       {item.children.length > 0 && (
         <Section title={item.kind === 'file' ? 'Symbols' : 'Contents'} count={item.children.length}>
           {item.children.map((id) => (
@@ -506,7 +523,8 @@ export function Rail(props: Props) {
     }
     const row = el.querySelector<HTMLElement>('[data-current="true"]')
     if (row) {
-      const container = el.querySelector<HTMLElement>('.tree.tracking') || el
+      const tree = el.querySelector<HTMLElement>('.tree')
+      const container = tree && tree.scrollHeight > tree.clientHeight ? tree : el
       const rect = row.getBoundingClientRect(),
         bounds = container.getBoundingClientRect()
       if (rect.top < bounds.top || rect.bottom > bounds.bottom - 36)
@@ -529,9 +547,18 @@ export function Rail(props: Props) {
   const root = model.items.get(rootID)!
   const explore = panel.kind === 'explore'
   return (
-    <aside className="rail" aria-label="Explorer">
+    <aside className={'rail' + (panel.kind === 'journey' ? ' journey-rail' : '')} aria-label="Explorer">
       <RailHead label="Explorer" props={props} back={!explore} />
       <div className="rail-scroll" ref={scroll} key={panel.kind === 'inspect' ? panel.id : panel.kind}>
+        {panel.kind === 'journey' && (
+          <JourneyPanel
+            model={model}
+            view={panel}
+            jump={props.jump}
+            read={props.read}
+            attach={props.attach}
+          />
+        )}
         {explore && (
           <>
             <nav
@@ -554,6 +581,7 @@ export function Rail(props: Props) {
               </div>
             </nav>
             {!props.selected && props.location !== rootID && <Nearby props={props} />}
+            <JourneyList model={model} jump={props.jump} />
             <Section
               title="Feature paths"
               action={

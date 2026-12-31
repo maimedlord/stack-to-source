@@ -17,7 +17,15 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { type Link, type Model, type Pathway, type ServiceNote, namedServices, rootID } from './model'
+import {
+  type Link,
+  type Model,
+  type Pathway,
+  type ServiceNote,
+  namedServices,
+  fileID,
+  rootID,
+} from './model'
 import { type BuildRequest } from './analysis/build'
 import { MAX_COUNT, MAX_TOTAL } from './analysis/filter'
 import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './workspace'
@@ -28,7 +36,9 @@ import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService }
 import { SourceViewer, type SourceTarget } from './ui/Source'
 import './style.css'
 import './map/map.css'
+import { journeyMap, CompactJourney, type Jump } from './ui/Journeys'
 import './ui/dialogs.css'
+import './ui/journeys.css'
 
 type Modal =
   | { kind: 'help' | 'open' | 'find' }
@@ -36,7 +46,7 @@ type Modal =
   | { kind: 'newpath'; from?: string; edit?: Pathway }
   | { kind: 'link'; from: string }
   | { kind: 'service'; id: string }
-type Project = { model: Model; req: BuildRequest; key: number }
+type Project = { model: Model; req: BuildRequest; key: number; resumeJourney?: string }
 type Notes = { paths: Pathway[]; links: Link[]; services: ServiceNote[] }
 const empty: Notes = { paths: [], links: [], services: [] }
 function keyFor(m: Model) {
@@ -178,7 +188,7 @@ function TopBar({
 type WorkspaceProps = {
   project: Project
   open: (r: Promise<BuildRequest | null> | BuildRequest) => void
-  attach: () => void
+  attach: (resumeJourney?: string) => void
   choose: () => void
   hasServer: boolean
   recent: BuildRequest[]
@@ -198,14 +208,21 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     return () => media.removeEventListener('change', update)
   }, [])
   const scene = useMemo(() => createScene(model, portrait), [model, portrait])
-  const [panel, setPanel] = useState<Side>({ kind: 'explore' })
+  const [panel, setPanel] = useState<Side>(() => {
+    const journey = model.journeys.find((j) => j.id === project.resumeJourney)
+    return journey ? { kind: 'journey', journey, index: -1, branch: 0 } : { kind: 'explore' }
+  })
+  const overlay = useMemo(() => (panel.kind === 'journey' ? journeyMap(panel) : undefined), [panel])
   const [selected, setSelected] = useState<string>()
   const [location, setLocation] = useState(rootID)
   const [line, setLine] = useState<{ id: string; n: number }>()
   const [modal, setModal] = useState<Modal>()
-  const paths = useMemo(() => [...model.paths, ...notes.paths], [model, notes])
+  const paths = useMemo(
+    () => [...model.paths.filter((p) => !p.inferred), ...notes.paths],
+    [model, notes],
+  )
   const links = useMemo(() => [...model.links, ...notes.links], [model, notes])
-  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 840)
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 840 && panel.kind !== 'journey')
   const [full, setFull] = useState(false)
   const camera = useRef<MapApi>(null)
   const small = () => window.innerWidth < 840
@@ -255,6 +272,25 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   }
   function read(id: string, n?: number) {
     setModal({ kind: 'source', target: { id, line: n } })
+  }
+  function locateEvidence(id: string, n: number) {
+    setSelected(id)
+    setLine({ id, n })
+    camera.current?.go(id, n)
+    if (small()) setCollapsed(true)
+  }
+  const jump: Jump = (journey, index = -1, branch = 0) => {
+    const hop = journey.branches[branch].hops[index]
+    setPanel({ kind: 'journey', journey, index, branch })
+    const ref = hop?.proof[0]
+    if (ref) locateEvidence(fileID(ref.file), ref.line)
+    else {
+      setSelected(undefined)
+      setLine(undefined)
+      camera.current?.reset()
+      setCollapsed(false)
+      setFull(false)
+    }
   }
   function showPath(path: Pathway, index = -1) {
     setPanel({ kind: 'path', path, index })
@@ -328,6 +364,14 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           break
         case '[':
         case ']':
+          if (panel.kind === 'journey') {
+            const count = panel.journey.branches[panel.branch].hops.length
+            jump(
+              panel.journey,
+              Math.max(-1, Math.min(count - 1, panel.index + (e.key === '[' ? -1 : 1))),
+              panel.branch,
+            )
+          }
           if (panel.kind === 'path')
             showPath(
               panel.path,
@@ -403,8 +447,9 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               home={home}
               paths={paths}
               showPath={showPath}
+              jump={jump}
               links={links}
-              attach={attach}
+              attach={() => attach(panel.kind === 'journey' ? panel.journey.id : undefined)}
               newPath={(from, edit) => setModal({ kind: 'newpath', from, edit })}
               removePath={(path) => {
                 save({ ...notes, paths: notes.paths.filter((p) => p.id !== path.id) })
@@ -424,9 +469,13 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           location={setLocation}
           scene={scene}
           selected={selected}
-          activePath={panel.kind === 'path' ? panel.path : undefined}
-          links={links}
+          activePath={panel.kind === 'path' ? panel.path : overlay?.path}
+          links={overlay?.links ?? links}
           openWire={(pack) => {
+            if (panel.kind === 'journey' && pack.links[0].journeyStep !== undefined) {
+              jump(panel.journey, pack.links[0].journeyStep, panel.branch)
+              return
+            }
             setSelected(undefined)
             setPanel({ kind: 'wire', pack })
             setCollapsed(false)
@@ -445,6 +494,17 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           full={full}
           toggleFull={() => setFull(!full)}
         />
+        {isHidden && panel.kind === 'journey' && (
+          <CompactJourney
+            view={panel}
+            jump={jump}
+            read={read}
+            expand={() => {
+              setFull(false)
+              setCollapsed(false)
+            }}
+          />
+        )}
       </div>
       {!full && (
         <footer className="status">
@@ -509,6 +569,10 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               model={model}
               onClose={close}
               locate={(id, n) => {
+                if (panel.kind === 'journey' && n) {
+                  locateEvidence(id, n)
+                  return
+                }
                 inspect(id)
                 go(id, n)
               }}
@@ -598,27 +662,31 @@ function App() {
     config = useRef<HTMLInputElement>(null)
   const job = useRef<AbortController | null>(null)
   const counter = useRef(0)
-  const load = useCallback(async (source: Promise<BuildRequest | null> | BuildRequest) => {
-    job.current?.abort()
-    const controller = new AbortController()
-    job.current = controller
-    setMessage('')
-    setProgress('Reading source files')
-    try {
-      const req = (await source) ?? demo
-      if (controller.signal.aborted) return
-      setProgress('Mapping ' + req.inputs.length + ' files')
-      const model = await analyze(req, controller.signal)
-      if (controller.signal.aborted) return
-      setProject({ model, req, key: ++counter.current })
-      setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
-    } catch (err) {
-      if (!controller.signal.aborted)
-        setMessage(err instanceof Error ? err.message : 'Could not load project.')
-    } finally {
-      if (!controller.signal.aborted) setProgress('')
-    }
-  }, [])
+  const resume = useRef<string | undefined>(undefined)
+  const load = useCallback(
+    async (source: Promise<BuildRequest | null> | BuildRequest, resumeJourney?: string) => {
+      job.current?.abort()
+      const controller = new AbortController()
+      job.current = controller
+      setMessage('')
+      setProgress('Reading source files')
+      try {
+        const req = (await source) ?? demo
+        if (controller.signal.aborted) return
+        setProgress('Mapping ' + req.inputs.length + ' files')
+        const model = await analyze(req, controller.signal)
+        if (controller.signal.aborted) return
+        setProject({ model, req, key: ++counter.current, resumeJourney })
+        setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
+      } catch (err) {
+        if (!controller.signal.aborted)
+          setMessage(err instanceof Error ? err.message : 'Could not load project.')
+      } finally {
+        if (!controller.signal.aborted) setProgress('')
+      }
+    },
+    [],
+  )
   useEffect(() => {
     const boot = serverProject().then((r) => {
       setHasServer(!!r)
@@ -650,6 +718,7 @@ function App() {
           warnings: [...(prev.warnings || []), ...(result.warnings || [])],
         }
       }),
+      extras ? resume.current : undefined,
     )
   }
   return (
@@ -679,7 +748,10 @@ function App() {
           project={project}
           open={load}
           choose={() => directory.current?.click()}
-          attach={() => config.current?.click()}
+          attach={(id) => {
+            resume.current = id
+            config.current?.click()
+          }}
           hasServer={hasServer}
           recent={recent}
           error={setMessage}

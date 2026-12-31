@@ -1,0 +1,465 @@
+import { CopyButton } from './Source'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
+  CircleAlert,
+  CodeXml,
+  Database,
+  Globe,
+  Map as MapIcon,
+  MousePointerClick,
+  Network,
+  Route,
+  Server,
+  Table2,
+  Workflow,
+  Search,
+  ArrowUpRight,
+  Split,
+  Settings2,
+} from 'lucide-react'
+import {
+  basename,
+  contains,
+  fileID,
+  type Model,
+  type Journey,
+  type Hop,
+  type Link,
+  type Pathway,
+  type Proof,
+} from '../model'
+
+export type JourneyView = { kind: 'journey'; journey: Journey; branch: number; index: number }
+export type Jump = (journey: Journey, index?: number, branch?: number) => void
+type ViewProps = { view: JourneyView; jump: Jump; read: (id: string, n: number) => void }
+const kinds = {
+  event: ['Browser event', MousePointerClick, 'Event'],
+  request: ['HTTP request', Globe, 'HTTP'],
+  proxy: ['Reverse proxy', Network, 'HTTP'],
+  service: ['Service startup', Settings2, 'Proxy'],
+  mount: ['Router mount', Route, 'Mount'],
+  handler: ['Route handler', Server, 'Route'],
+  call: ['Function call', Workflow, 'Call'],
+  sql: ['SQL statement', Database, 'SQL'],
+  table: ['Database schema', Table2, 'SQL'],
+  store: ['Data store', Database, 'Data'],
+} as const
+
+// Derive the route overlay from this particular chain. A raw client-to-handler
+// link would visually bypass the gateway, and sibling SQL calls are unrelated.
+export function journeyMap(view: JourneyView) {
+  const { journey, branch } = view
+  const hops = journey.branches[branch].hops
+  const path: Pathway = {
+    id: journey.id,
+    name: journey.name,
+    steps: [...new Set(hops.flatMap((h) => [h.node, ...h.proof.map((r) => fileID(r.file))]))],
+  }
+  const links: Link[] = []
+  for (let i = 1; i < hops.length; i++) {
+    const a = hops[i - 1],
+      b = hops[i]
+    if (a.node === b.node) continue
+    const label =
+      a.kind === 'service'
+        ? 'Start'
+        : a.kind === 'proxy'
+          ? 'Proxy'
+          : b.kind === 'handler' && a.kind === 'request'
+            ? 'HTTP'
+            : kinds[b.kind][2]
+    links.push({
+      from: a.node,
+      to: b.node,
+      kind:
+        b.kind === 'table'
+          ? 'uses'
+          : b.kind === 'proxy'
+            ? 'proxy'
+            : b.kind === 'call'
+              ? 'calls'
+              : 'configured',
+      label,
+      evidence: b.proof[0],
+      journeyStep: i,
+    })
+  }
+  return { path, links }
+}
+
+export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; focus?: string }) {
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(6)
+  const items = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return model.journeys.flatMap((j) => {
+      const branch = j.branches.findIndex(
+        (b) =>
+          (!term ||
+            j.name.toLowerCase().includes(term) ||
+            b.name.toLowerCase().includes(term) ||
+            b.hops.some(
+              (h) =>
+                h.title.toLowerCase().includes(term) ||
+                h.proof.some((p) => p.file.toLowerCase().includes(term)),
+            )) &&
+          (!focus ||
+            b.hops.some(
+              (h) => contains(model, focus, h.node) || h.proof.some((r) => fileID(r.file) === focus),
+            )),
+      )
+      return branch < 0 ? [] : [{ j, branch }]
+    })
+  }, [model, focus, query])
+  if (focus && !items.length) return null
+  if (!model.journeys.length) return null
+  const duplicates = new Set<string>()
+  const names = new Set<string>()
+  for (const { j } of items) {
+    if (names.has(j.name)) duplicates.add(j.name)
+    names.add(j.name)
+  }
+  return (
+    <section className="side-section journey-list" aria-label="Request journeys">
+      <h3>
+        Request journeys <span>{items.length}</span>
+      </h3>
+      {!focus && model.journeys.length > 6 && (
+        <label className="journey-search">
+          <Search size={13} />
+          <input
+            aria-label="Filter journeys"
+            placeholder="Route, function, table…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value)
+              setLimit(6)
+            }}
+          />
+        </label>
+      )}
+      {items.slice(0, limit).map(({ j, branch }) => {
+        const path = j.branches[branch]
+        const origin = path.hops.find((h) => h.kind === 'request')!.proof[0]
+        const code = origin.file + ':' + origin.line
+        const extra = duplicates.has(j.name)
+        return (
+          <button
+            className="path-link journey-link"
+            key={j.id}
+            aria-label={j.name + (extra ? ' in ' + code : '')}
+            title={
+              j.name +
+              ' · ' +
+              origin.file +
+              ':' +
+              origin.line +
+              ' · ' +
+              path.name +
+              (path.gaps.length ? ' · Partial' : '')
+            }
+            onClick={() => jump(j, -1, branch)}
+          >
+            <b className={'method ' + j.method}>{j.method}</b>
+            <span>
+              {j.url}
+              {extra && <small>{code}</small>}
+            </span>
+            {path.gaps.length > 0 ? (
+              <CircleAlert className="gap-mark" size={13} aria-label="Partial" />
+            ) : (
+              <ChevronRight size={14} />
+            )}
+          </button>
+        )
+      })}
+      {items.length > limit && (
+        <button className="text-btn more-journeys" onClick={() => setLimit(limit + 12)}>
+          Show {Math.min(12, items.length - limit)} more
+        </button>
+      )}
+      {items.length === 0 && <p className="side-empty">No matching requests.</p>}
+    </section>
+  )
+}
+function excerpt(model: Model, p: Proof) {
+  const content = model.files.get(p.file)?.split('\n')[p.line - 1]?.trim() || ''
+  return content.replace(/([a-z][\w+.-]*:\/\/)[^/\s'"]+@/gi, '$1…@')
+}
+export function ProofCards({
+  refs,
+  model,
+  read,
+}: {
+  refs: Proof[]
+  model: Model
+  read: ViewProps['read']
+}) {
+  return refs.map((p, i) => (
+    <button
+      key={i}
+      className="evidence-line"
+      title={'Open ' + p.file + ' at line ' + p.line}
+      aria-label={'Read ' + p.label + ' in ' + p.file + ' at line ' + p.line}
+      onClick={() => read(fileID(p.file), p.line)}
+    >
+      <span>
+        {p.label}
+        <ArrowUpRight size={13} />
+      </span>
+      <small>
+        {p.file}:{p.line}
+      </small>
+      <code>{excerpt(model, p)}</code>
+    </button>
+  ))
+}
+function Evidence({ hop, model, read }: { hop: Hop; model: Model; read: ViewProps['read'] }) {
+  return (
+    <div className="hop-proof">
+      <p>{hop.detail}</p>
+      <ProofCards refs={hop.proof} model={model} read={read} />
+    </div>
+  )
+}
+export function journeyText({ journey, branch }: JourneyView) {
+  const { name, hops, gaps, review } = journey.branches[branch]
+  const reference = (p: Proof) => '   - ' + p.label + ' · ' + p.file + ':' + p.line
+  return [
+    journey.name + ' → ' + name,
+    'Inferred from source and configuration in Stack to Source.',
+    '',
+    ...hops.flatMap((hop, i) => [
+      i + 1 + '. ' + kinds[hop.kind][0] + ' · ' + hop.title,
+      ...hop.proof.map(reference),
+    ]),
+    ...(gaps.length ? ['', 'Gaps', ...gaps.map((g) => '- ' + g)] : []),
+    ...(review?.length ? ['', 'Possible matches to review', ...review.map(reference)] : []),
+  ].join('\n')
+}
+export function JourneyPanel({
+  model,
+  view,
+  jump,
+  read,
+  attach,
+}: ViewProps & { model: Model; attach: () => void }) {
+  const { journey: j, index, branch } = view
+  const current = j.branches[branch]
+  const { hops, gaps } = current
+  const list = useRef<HTMLDivElement>(null)
+  const active = hops[index]
+  const next = (ix: number) => jump(j, ix, branch)
+  const amount = hops.reduce((v, h) => v + h.proof.length, 0)
+  const summary = hops.some((h) => h.kind === 'table')
+    ? 'Schema found'
+    : hops.some((h) => h.kind === 'sql')
+      ? 'SQL found'
+      : j.matched
+        ? 'Handler found'
+        : hops.some((h) => h.kind === 'service')
+          ? 'Service found'
+          : hops.some((h) => h.kind === 'proxy')
+            ? 'Proxy found'
+            : 'Request only'
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el) return
+    const node = el.querySelector<HTMLElement>('.hop.current')
+    el.scrollTop = node ? node.offsetTop - 8 : 0
+  }, [j, branch, index])
+  return (
+    <div className="journey-panel">
+      <div className="journey-head">
+        <div className="journey-title">
+          <Route size={15} />
+          Request journey <small>Static</small>
+          <CopyButton text={journeyText(view)} label="Copy journey references" />
+        </div>
+        <h2 title={j.name}>
+          <b className={'method ' + j.method}>{j.method}</b>
+          <span>{j.url}</span>
+        </h2>
+        {j.branches.length > 1 ? (
+          <label className="branch-choice">
+            <Split size={15} />
+            <select
+              aria-label="Journey destination"
+              value={branch}
+              onChange={(e) => {
+                const i = Number(e.target.value)
+                const hops2 = j.branches[i].hops
+                const target = active
+                  ? hops2[index]?.kind === active.kind
+                    ? index
+                    : hops2.findIndex((h) => h.kind === active.kind)
+                  : -1
+                jump(j, target < 0 && active ? hops2.length - 1 : target, i)
+              }}
+            >
+              {j.branches.map((b, i) => (
+                <option key={i} value={i}>
+                  {b.name} ({i + 1} of {j.branches.length})
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="one-branch">
+            <Database size={14} />
+            {current.name}
+          </div>
+        )}
+        <div className="journey-controls">
+          {index < 0 ? (
+            <button className="btn primary" onClick={() => next(0)}>
+              Start journey <ArrowRight size={15} />
+            </button>
+          ) : (
+            <button className="btn" onClick={() => next(-1)}>
+              <MapIcon size={14} />
+              Overview
+            </button>
+          )}
+          <div className="progress-nav">
+            <button
+              className="icon-btn"
+              aria-label="Previous step"
+              title="Previous step  ["
+              disabled={index < 0}
+              onClick={() => next(index - 1)}
+            >
+              <ArrowLeft size={15} />
+            </button>
+            <span aria-live="polite">
+              {index < 0 ? hops.length + ' steps' : index + 1 + ' / ' + hops.length}
+            </span>
+            <button
+              className="icon-btn"
+              title="Next step  ]"
+              aria-label="Next step"
+              disabled={index === hops.length - 1}
+              onClick={() => next(index + 1)}
+            >
+              <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="journey-body" ref={list}>
+        {gaps.length > 0 ? (
+          <details className="journey-gaps" key={j.id + ':' + branch} open={index < 0}>
+            <summary>
+              <CircleAlert size={14} />
+              Partial journey · {gaps.length} {gaps.length === 1 ? 'gap' : 'gaps'}
+              <ChevronRight size={13} />
+            </summary>
+            {gaps.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+            {current.review?.length ? (
+              <div className="hop-proof review-lines">
+                <ProofCards model={model} read={read} refs={current.review} />
+              </div>
+            ) : null}
+            {gaps.some((g) =>
+              /Nginx|systemd|upstream|service unit|target port|startup command|No schema definition/.test(
+                g,
+              ),
+            ) && (
+              <button className="text-btn" onClick={attach}>
+                <Settings2 size={13} />
+                Attach configuration
+              </button>
+            )}
+          </details>
+        ) : null}
+        <div className="journey-summary">
+          <span>{summary}</span>
+          <span>
+            {amount} source {amount === 1 ? 'reference' : 'references'}
+          </span>
+        </div>
+        <div className="path-steps journey-steps">
+          {hops.map((h, i) => {
+            const [kind, Icon] = kinds[h.kind],
+              ref = h.proof[0]
+            return (
+              <div key={i} className={'hop ' + h.kind + (i === index ? ' current' : '')}>
+                <button
+                  className={'hop-button' + (index === i ? ' active' : '')}
+                  aria-current={index === i ? 'step' : undefined}
+                  title={h.detail}
+                  onClick={() => next(i)}
+                >
+                  <i>
+                    <Icon size={15} />
+                  </i>
+                  <span>
+                    <small>
+                      {i + 1} · {kind}
+                    </small>
+                    <strong>{h.title}</strong>
+                  </span>
+                  <code title={ref.file + ':' + ref.line}>
+                    {basename(ref.file)}:{ref.line}
+                  </code>
+                </button>
+                {i === index && <Evidence model={model} read={read} hop={h} />}
+              </div>
+            )
+          })}
+        </div>
+        <p className="journey-footnote">
+          Inferred from files. The startup command identifies the app a service launches. No live traffic
+          is recorded.
+        </p>
+      </div>
+    </div>
+  )
+}
+export function CompactJourney({ view, jump, read, expand }: ViewProps & { expand: () => void }) {
+  const { journey, branch, index } = view
+  const { hops } = journey.branches[branch]
+  const step = hops[index]
+  const r = step?.proof[0]
+  return (
+    <div className="compact-journey panel" aria-label="Journey controls">
+      <button
+        className="icon-btn"
+        title="Previous step"
+        aria-label="Previous step"
+        disabled={index < 0}
+        onClick={() => jump(journey, index - 1, branch)}
+      >
+        <ArrowLeft size={16} />
+      </button>
+      <button className="compact-name" title="Show journey" onClick={expand}>
+        <small>
+          {step ? index + 1 + ' / ' + hops.length + ' · ' + kinds[step.kind][0] : 'Request journey'}
+        </small>
+        <b>{step?.title || journey.name}</b>
+      </button>
+      {r && (
+        <button
+          className="icon-btn"
+          aria-label="Read step source"
+          onClick={() => read(fileID(r.file), r.line)}
+        >
+          <CodeXml size={16} />
+        </button>
+      )}
+      <button
+        className="icon-btn"
+        aria-label="Next step"
+        disabled={index === hops.length - 1}
+        onClick={() => jump(journey, index + 1, branch)}
+      >
+        <ArrowRight size={16} />
+      </button>
+    </div>
+  )
+}

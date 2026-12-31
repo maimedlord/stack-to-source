@@ -96,6 +96,7 @@ function semanticEndpoint(scene: Scene, view: Camera, id: string) {
 }
 
 function wireName(a: Item, b: Item, links: Link[], sample: boolean) {
+  if (links[0]?.journeyStep !== undefined) return links[0].label
   if (sample && a.kind === 'service' && b.kind === 'service') {
     if (a.role === 'gateway') return b.role === 'web' ? 'HTTP' : '/api'
     if (b.role === 'postgres') return 'SQL'

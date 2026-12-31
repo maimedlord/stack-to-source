@@ -1,0 +1,161 @@
+import { ancestors, fileID, type Hop, type Model, type Proof } from '../model'
+import type { Endpoint } from './http'
+import { describeTarget, loopback, type ProxyMatch } from './nginx'
+import { starts } from './systemd'
+
+type Launch = {
+  unit: string
+  root?: string
+  app?: string
+  port?: string
+  aliases: string[]
+  refs: [Proof, ...Proof[]]
+}
+const top = (model: Model, id: string) =>
+  ancestors(model, id)
+    .find((x) => x.kind === 'service')
+    ?.id.slice(4)
+    .toLowerCase()
+type Resolution = { hops: Hop[]; gaps: string[]; endpoint?: Endpoint; review?: Proof[] }
+
+// systemd is evidence about who starts the process, not a network intermediary.
+export class Deployments {
+  private units: Launch[] = []
+  private services = new Map<string, string>()
+  constructor(model: Model) {
+    for (const item of model.items.values())
+      if (item.kind === 'service' && item.port)
+        this.services.set(item.id.slice(4).toLowerCase(), item.port)
+    const entries = new Map<string, string>()
+    for (const link of model.links) {
+      if (link.label === 'ExecStart' && link.kind === 'configured' && link.evidence)
+        entries.set(link.evidence.file + '\0' + link.evidence.line, link.to)
+    }
+    const seen = new Map<string, Set<string>>()
+    for (const [file, text] of model.files) {
+      if (!/\.service$/i.test(file)) continue
+      const name = file
+        .split('/')
+        .at(-1)!
+        .replace(/\.service$/i, '')
+        .toLowerCase()
+      // A CLI config can also be present inside the selected repository.
+      if (!seen.has(name)) seen.set(name, new Set())
+      if (seen.get(name)!.has(text)) continue
+      seen.get(name)!.add(text)
+      for (const { app, port, refs } of starts(file, text)) {
+        const id = entries.get(file + '\0' + refs[0].line)
+        const root = id ? model.items.get(id)?.file : undefined
+        const aliases = [name, top(model, fileID(file)), id && top(model, id)].filter(
+          (s): s is string => !!s,
+        )
+        this.units.push({ unit: file, root, app, port, aliases, refs })
+      }
+    }
+  }
+  resolve(model: Model, proxy: ProxyMatch, targets: Endpoint[], port?: string): Resolution {
+    const hops: Hop[] = []
+    const gaps: string[] = proxy.gap ? [proxy.gap] : []
+    const stop = (why?: string, review?: Proof[]) => {
+      if (why) gaps.push(why)
+      return { hops, gaps, review: review?.slice(0, 8) }
+    }
+    const commandRefs = (units: Launch[]) =>
+      units
+        .slice(0, 4)
+        .flatMap((u) => u.refs.map((p) => ({ ...p, label: 'Candidate ' + p.label.toLowerCase() })))
+    const routeRefs = (routes: Endpoint[]) =>
+      routes.slice(0, 8).map((e) => ({ file: e.file, line: e.route.line, label: 'Candidate route' }))
+    const chosen = proxy.target
+    const host = chosen?.host
+    const address = chosen && describeTarget(chosen)
+    const [first, ...extra] = proxy.refs
+    if (first)
+      hops.push({
+        kind: 'proxy',
+        node: fileID(first.file),
+        title: 'Nginx',
+        detail: address
+          ? 'Forwards ' + proxy.url + ' to ' + address + '.'
+          : 'The location matches, but its destination is unresolved.',
+        proof: [first, ...extra],
+      })
+    if (proxy.blocked) return stop(undefined, proxy.review)
+    const named = host && !loopback(host) ? host : undefined
+    const binding = chosen ? chosen.port : port
+    const linked = (unit: Launch, route: Endpoint) =>
+      unit.root === route.root && (!unit.app || !route.app || unit.app === route.app)
+    const candidates = this.units.filter((unit) => {
+      if (binding && unit.port && binding !== unit.port) return false
+      if (named) return unit.aliases.includes(named)
+      if (binding && unit.port) return unit.port === binding
+      if (chosen) return false
+      return targets.some((route) => linked(unit, route))
+    })
+    let matches = targets
+    if (candidates.length > 1)
+      return stop(
+        'Several service units could start this backend. No unit was selected.',
+        commandRefs(candidates),
+      )
+    const unit = candidates[0]
+    if (unit) {
+      if (!unit.root)
+        return stop(
+          'The systemd entry point could not be resolved to an imported file.',
+          commandRefs([unit]),
+        )
+      if (binding && unit.port !== binding)
+        gaps.push('The startup command does not confirm the target port.')
+      else if (chosen && !binding)
+        gaps.push('The upstream does not specify a port. Only the service name matches.')
+      hops.push({
+        kind: 'service',
+        node: fileID(unit.unit),
+        title: unit.unit.split('/').at(-1)!,
+        detail:
+          'Starts ' +
+          unit.root +
+          (unit.app ? ' (' + unit.app + ')' : '') +
+          (unit.port ? ' on port ' + unit.port : '') +
+          '.',
+        proof: unit.refs,
+      })
+      matches = targets.filter((e) => linked(unit, e))
+      if (targets.length && !matches.length)
+        return stop(
+          'The route is not registered by the application in this startup command.',
+          routeRefs(targets),
+        )
+    } else {
+      const conflict = this.units.filter(
+        (u) =>
+          binding &&
+          u.port &&
+          binding !== u.port &&
+          (named ? u.aliases.includes(named) : targets.some((e) => linked(u, e))),
+      )
+      if (conflict.length)
+        return stop('The target port conflicts with the service startup command.', commandRefs(conflict))
+      if (named) {
+        if (binding && this.services.has(named) && this.services.get(named) !== binding)
+          return stop('The target port conflicts with the configured service.')
+        matches = targets.filter((e) => top(model, fileID(e.root)) === named)
+        if (!matches.length && targets.length)
+          return stop('The upstream name could not be tied to the route target application.')
+      } else if (chosen) {
+        const services = [...this.services].filter(([, p]) => p === binding)
+        if (services.length !== 1) return stop('No single local service matches the upstream port.')
+        matches = matches.filter((e) => top(model, fileID(e.root)) === services[0][0])
+      }
+      gaps.push(
+        'No matching systemd startup command. Attach the .service file to check the entry point.',
+      )
+    }
+    if (!matches.length)
+      return stop('No matching HTTP handler was found for the forwarded method and path.')
+    if (matches.length !== 1)
+      return stop('Several route declarations match. The handler is ambiguous.', routeRefs(matches))
+    return { hops, gaps, endpoint: matches[0] }
+  }
+}
