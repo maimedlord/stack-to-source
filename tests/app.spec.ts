@@ -232,6 +232,14 @@ test('help opens the local illustrated guide and keeps the current map in its ta
     page.getByRole('link', { name: 'Open the illustrated guide' }).click(),
   ])
   await expect(guide.getByRole('heading', { name: 'Stack to Source user guide' })).toBeVisible()
+  const walkthrough = /Watch the Parcel Harbor walkthrough on YouTube/
+  const video = await page.getByRole('link', { name: walkthrough }).getAttribute('href')
+  expect(video).toMatch(/^https:\/\/youtu\.be\/[\w-]{11}$/)
+  await expect(guide.getByRole('link', { name: walkthrough })).toHaveAttribute('href', video!)
+  await expect(guide.getByRole('link', { name: 'Alex Haas (@maimedlord)' })).toHaveAttribute(
+    'href',
+    'https://github.com/maimedlord',
+  )
   await expect(guide.locator('article img')).toHaveCount(2)
   await expect
     .poll(() =>
@@ -261,6 +269,10 @@ test('the map identifies its source and serves both the project terms and third-
   await expect(page).toHaveTitle('Stack to Source · System map')
   await expect(page.locator('.wordmark')).toHaveText('Stack to Source')
   await button(page, 'Help and shortcuts').click()
+  await expect(page.getByRole('link', { name: 'Created by Alex Haas' })).toHaveAttribute(
+    'href',
+    'https://github.com/maimedlord',
+  )
   await expect(page.getByRole('link', { name: /by maimedlord and contributors/ })).toHaveAttribute(
     'href',
     'https://github.com/maimedlord/stack-to-source',
