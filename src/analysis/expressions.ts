@@ -241,7 +241,8 @@ export class Expressions {
       const segment = (v: Value, node: SyntaxNode) => {
         if (v.text !== undefined) return v.text
         const raw = f.read(node)
-        return simple(raw) ? '{' + root(raw) + '}' : undefined
+        const text = raw.replace(/\.trim\(\)$/, '')
+        return simple(text) ? '{' + root(text) + '}' : undefined
       }
       const a = segment(left, l),
         b = segment(right, r)

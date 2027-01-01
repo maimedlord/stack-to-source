@@ -3,6 +3,57 @@ const basename = (path: string) => path.split('/').at(-1)!
 export const MAX_FILE = 512 * 1024
 export const MAX_TOTAL = 24 * 1024 * 1024
 export const MAX_COUNT = 3500
+export const MAX_DEPTH = 48
+const order = new Intl.Collator('en')
+export const compareNames = (a: string, b: string) => order.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0)
+
+// Compare segments in the same order as a depth-first walk. Sorting whole
+// path strings instead puts some sibling files ahead of a directory's contents.
+export function comparePaths(a: string[], b: string[]) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++)
+    if (a[i] !== b[i]) return compareNames(a[i], b[i])
+  return a.length - b.length
+}
+
+// Both importers charge the budget only for files successfully read as text.
+export class ImportBudget {
+  private bytes = 0
+  private count = 0
+  private omitted = new Map<string, { count: number; first: string }>()
+  skip(path: string, reason = 'unreadable or binary') {
+    const info = this.omitted.get(reason) || { count: 0, first: path.slice(0, 180) }
+    info.count++
+    this.omitted.set(reason, info)
+    return false
+  }
+  fits(path: string, size: number) {
+    if (size > MAX_FILE) return this.skip(path, '512 KiB file limit')
+    if (this.count >= MAX_COUNT) return this.skip(path, '3,500 file limit')
+    if (this.bytes + size > MAX_TOTAL) return this.skip(path, '24 MiB total limit')
+    return true
+  }
+  canRead(size: number) {
+    return size <= MAX_FILE && this.count < MAX_COUNT && this.bytes + size <= MAX_TOTAL
+  }
+  accept(size: number) {
+    this.bytes += size
+    this.count++
+  }
+  warnings() {
+    return Array.from(
+      this.omitted,
+      ([reason, { count, first }]) =>
+        'Incomplete import · ' +
+        count +
+        (count === 1 ? ' path' : ' paths') +
+        ' skipped (' +
+        reason +
+        '). First omitted path is ' +
+        first +
+        '. Try opening a smaller folder.',
+    )
+  }
+}
 const ignoreDirs = new Set([
   'node_modules',
   'vendor',
@@ -67,6 +118,7 @@ export function language(path: string) {
         md: 'Markdown',
         json: 'JSON',
         css: 'CSS',
+        htm: 'HTML',
         html: 'HTML',
         rs: 'Rust',
         go: 'Go',
@@ -74,6 +126,10 @@ export function language(path: string) {
         java: 'Java',
         cs: 'C#',
         cpp: 'C++',
+        cc: 'C++',
+        hpp: 'C++',
+        dart: 'Dart',
+        tf: 'Terraform',
         sh: 'Shell',
         php: 'PHP',
         vue: 'Vue',

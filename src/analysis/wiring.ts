@@ -24,6 +24,77 @@ export function namedArgs(f: SourceFile, call: SyntaxNode) {
   return named
 }
 
+// Constant prefixes and declarative settings defaults are source evidence.
+// A settings default does not certify the value in a running deployment.
+function prefixValue(files: Sources, f: SourceFile, expr: SyntaxNode) {
+  const token = f.read(expr)
+  if (!/^\w+(?:\.\w+)?$/.test(token)) return
+  const [base, member] = token.split('.')
+  const imp = f.bindings.get(base)
+  const owner = imp ? files.get(imp.target) : f
+  if (!owner || imp?.name === '*') return
+  const refs: Proof[] = imp ? [f.proof(imp.line, 'Prefix import')] : []
+  const name = imp?.name || base
+  const vars = owner.all('AssignStatement')
+  const assign = single(
+    vars.filter((a) => a.parent?.name === 'Script' && owner.read(a.firstChild) === name),
+  )
+  if (!assign) return
+  let field = assign
+  if (member) {
+    const ctor = assign.getChild('AssignOp')?.nextSibling
+    if (ctor?.name !== 'CallExpression' || argsOf(ctor).length) return
+    const cls = single(
+      owner
+        .all('ClassDefinition')
+        .filter((c) => owner.read(c.getChild('VariableName')) === owner.read(ctor.firstChild)),
+    )
+    if (!cls || !argsOf(cls).some((x) => /(?:^|\.)BaseSettings$/.test(owner.read(x)))) return
+    if (vars.some((v) => owner.read(v.firstChild) === name + '.' + member)) return
+    const def = single(
+      cls
+        .getChild('Body')
+        ?.getChildren('AssignStatement')
+        .filter((v) => owner.read(v.firstChild) === member) || [],
+    )
+    if (!def) return
+    field = def
+    refs.push(owner.proof(assign, 'Settings instance'))
+  }
+  const value = owner
+    .read(field.getChild('AssignOp')?.nextSibling)
+    .match(/^["']((?:\/[\w/-]*)?)["']$/)?.[1]
+  if (value === undefined) return
+  refs.push(owner.proof(field, member ? 'Default router prefix' : 'Router prefix constant'))
+  return { value: value.replace(/\/$/, ''), refs }
+}
+export function resolveRouterPrefixes(files: Sources, f: SourceFile) {
+  if (!f.path.endsWith('.py')) return
+  const facts = f.facts
+  if (!facts.mounts.some((m) => m.prefix === null) && ![...facts.prefixes.values()].includes(null))
+    return
+  for (const call of f.all('CallExpression')) {
+    const name = f.read(call.firstChild)
+    const mount = name.endsWith('.include_router')
+      ? single(facts.mounts.filter((m) => m.line === f.line(call) && m.prefix === null))
+      : undefined
+    const router = /(?:^|\.)APIRouter$/.test(name) ? f.read(call.parent?.firstChild) : ''
+    if (!mount && (!router || facts.prefixes.get(router) !== null)) continue
+    const expr = namedArgs(f, call).get('prefix')
+    if (!expr) continue
+    const resolved = prefixValue(files, f, expr)
+    if (!resolved) continue
+    if (mount) {
+      mount.prefix = resolved.value
+      mount.refs = resolved.refs
+    } else {
+      facts.prefixes.set(router, resolved.value)
+      facts.prefixRefs ??= new Map()
+      facts.prefixRefs.set(router, resolved.refs)
+    }
+  }
+}
+
 function registryLoop(f: SourceFile, n: SyntaxNode, receiver: string) {
   const loop = enclosing(n, 'ForStatement')
   if (!loop || !receiver) return
@@ -196,5 +267,87 @@ export function wirePython(files: Sources, apps: Applications, http: HttpIndex) 
       }
     }
   }
+  bindTestClients(files, http, entries)
   return { entries, mounts, schemas }
+}
+
+// A project's own pytest client can disambiguate routes from sibling examples
+// and from framework tests declaring catch-all handlers in the same checkout.
+function bindTestClients(files: Sources, http: HttpIndex, entries: Entry[]) {
+  if (!entries.some((e) => e.factory)) return
+  for (const f of files.values()) {
+    if (!/(?:^|\/)tests\/conftest\.py$/.test(f.path) || !f.text.includes('test_client')) continue
+    const fixture = (fn?: SyntaxNode) =>
+      fn?.parent?.name === 'DecoratedStatement' &&
+      fn.parent.getChildren('Decorator').some((a) => /^@pytest\.fixture\b/.test(f.read(a)))
+    const bindings = f.all('CallExpression').flatMap((c) => {
+      if (f.read(c.firstChild) !== 'app.test_client' || c.parent?.name !== 'ReturnStatement') return []
+      const fn = enclosing(c, 'FunctionDefinition')
+      if (
+        !fn ||
+        !fixture(fn) ||
+        !fn
+          .getChild('ParamList')
+          ?.getChildren('VariableName')
+          .some((n) => f.read(n) === 'app')
+      )
+        return []
+      const name = f.read(fn.getChild('VariableName'))
+      return name ? [{ name, call: c }] : []
+    })
+    if (!bindings.length) continue
+    const source = single(
+      f.all('CallExpression').flatMap((c) => {
+        const fn = enclosing(c, 'FunctionDefinition')
+        if (
+          !fixture(fn) ||
+          f.read(fn?.getChild('VariableName')) !== 'app' ||
+          c.parent?.name !== 'AssignStatement' ||
+          f.read(c.parent.firstChild) !== 'app'
+        )
+          return []
+        const name = f.read(c.firstChild)
+        const symbol = resolveSymbol(files, f, name)
+        const entry = symbol && single(entries.filter((e) => e.factory?.id === symbol.id))
+        if (!entry) return []
+        const imp = f.bindings.get(name.split('.')[0])
+        return [
+          {
+            entry,
+            refs: [
+              f.proof(c, 'Test application factory'),
+              ...(imp ? [f.proof(imp.line, 'Factory import')] : []),
+            ],
+          },
+        ]
+      }),
+    )
+    if (!source) continue
+    const dir = f.path.slice(0, -'conftest.py'.length)
+    for (const client of http.clients) {
+      if (!client.path.startsWith(dir) || client.req.offset === undefined) continue
+      const file = files.get(client.path)
+      const call = file?.all('CallExpression').find((c) => c.from === client.req.offset)
+      if (!file || !call) continue
+      const name = file.read(call.firstChild).split('.')[0]
+      const match = single(bindings.filter((m) => m.name === name))
+      const fn = enclosing(call, 'FunctionDefinition')
+      if (
+        !match ||
+        !fn
+          ?.getChild('ParamList')
+          ?.getChildren('VariableName')
+          .some((p) => file.read(p) === name)
+      )
+        continue
+      if (
+        file
+          .all('AssignStatement')
+          .some((a) => a.from > fn.from && a.to < call.from && file.read(a.firstChild) === name)
+      )
+        continue
+      client.fixture = { path: source.entry.file.path, app: source.entry.app }
+      client.support = [f.proof(match.call, 'Test client fixture'), ...source.refs]
+    }
+  }
 }

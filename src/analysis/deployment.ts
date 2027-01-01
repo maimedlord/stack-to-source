@@ -2,6 +2,7 @@ import { ancestors, fileID, type Hop, type Model, type Proof } from '../model'
 import type { Endpoint } from './http'
 import { describeTarget, loopback, type ProxyMatch } from './nginx'
 import { starts } from './systemd'
+import { serviceKey, composeID, type ComposeProjects } from './compose'
 
 type Launch = {
   unit: string
@@ -15,7 +16,6 @@ const top = (model: Model, id: string) =>
   ancestors(model, id)
     .find((x) => x.kind === 'service')
     ?.id.slice(4)
-    .toLowerCase()
 type Resolution = {
   hops: Hop[]
   notes?: string[]
@@ -28,10 +28,12 @@ type Resolution = {
 export class Deployments {
   private units: Launch[] = []
   private services = new Map<string, string>()
-  constructor(model: Model) {
+  constructor(
+    model: Model,
+    private compose: ComposeProjects,
+  ) {
     for (const item of model.items.values())
-      if (item.kind === 'service' && item.port)
-        this.services.set(item.id.slice(4).toLowerCase(), item.port)
+      if (item.kind === 'service' && item.port) this.services.set(item.id.slice(4), item.port)
     const entries = new Map<string, string>()
     for (const link of model.links) {
       if (link.label === 'ExecStart' && link.kind === 'configured' && link.evidence)
@@ -59,7 +61,7 @@ export class Deployments {
       }
     }
   }
-  resolve(model: Model, proxy: ProxyMatch, targets: Endpoint[], port?: string): Resolution {
+  resolve(model: Model, proxy: ProxyMatch, targets: Endpoint[], port?: string, scope = ''): Resolution {
     const hops: Hop[] = []
     const notes: string[] = []
     const gaps: string[] = proxy.gap ? [proxy.gap] : []
@@ -92,11 +94,14 @@ export class Deployments {
         proof: [first, ...extra],
       })
     if (proxy.blocked) return stop(undefined, proxy.review)
-    const named = host && !loopback(host) ? host : undefined
+    const named = host && !loopback(host) ? serviceKey(scope, host) : undefined
     const binding = chosen ? chosen.port : port
     const linked = (unit: Launch, route: Endpoint) =>
       unit.root === route.root && (!unit.app || !route.app || unit.app === route.app)
-    const candidates = this.units.filter((unit) => {
+    const units = this.units.filter(
+      (u) => this.compose.project(u.unit) === scope || u.unit.startsWith('attached/'),
+    )
+    const candidates = units.filter((unit) => {
       if (binding && unit.port && binding !== unit.port) return false
       if (named) return unit.aliases.includes(named)
       if (binding && unit.port) return unit.port === binding
@@ -104,6 +109,12 @@ export class Deployments {
       return targets.some((route) => linked(unit, route))
     })
     let matches = targets
+    const services = this.compose.services.filter((s) => this.compose.project(s.first.path) === scope)
+    const key = (service: (typeof services)[number]) => serviceKey(scope, service.first.name)
+    const published =
+      !chosen && port
+        ? services.filter((s) => s.definitions.some((c) => c.ports.some((p) => p.published === port)))
+        : []
     if (candidates.length > 1)
       return stop(
         'Several service units could start this backend. No unit was selected.',
@@ -139,7 +150,7 @@ export class Deployments {
           routeRefs(targets),
         )
     } else {
-      const conflict = this.units.filter(
+      const conflict = units.filter(
         (u) =>
           binding &&
           u.port &&
@@ -149,15 +160,70 @@ export class Deployments {
       if (conflict.length)
         return stop('The target port conflicts with the service startup command.', commandRefs(conflict))
       if (named) {
-        if (binding && this.services.has(named) && this.services.get(named) !== binding)
+        const configured = services.find((s) => key(s) === named)
+        if (
+          binding &&
+          this.services.has(named) &&
+          this.services.get(named) !== binding &&
+          !configured?.definitions.some((c) => c.ports.some((p) => p.target === binding))
+        )
           return stop('The target port conflicts with the configured service.')
         matches = targets.filter((e) => top(model, fileID(e.root)) === named)
         if (!matches.length && targets.length)
           return stop('The upstream name could not be tied to the route target application.')
       } else if (chosen) {
-        const services = [...this.services].filter(([, p]) => p === binding)
-        if (services.length !== 1) return stop('No single local service matches the upstream port.')
-        matches = matches.filter((e) => top(model, fileID(e.root)) === services[0][0])
+        const ports = [...this.services].filter(
+          ([id, p]) =>
+            p === binding && (id.slice(0, id.lastIndexOf('/') + 1) || '') === (scope ? scope + '/' : ''),
+        )
+        if (ports.length !== 1) return stop('No single local service matches the upstream port.')
+        matches = matches.filter((e) => top(model, fileID(e.root)) === ports[0][0])
+      } else if (published.length) {
+        if (published.length !== 1) return stop('Several Compose services publish this port.')
+        matches = targets.filter((e) => top(model, fileID(e.root)) === key(published[0]))
+        if (targets.length && !matches.length)
+          return stop('The published port belongs to a different Compose service.')
+      }
+      const selected =
+        matches.length === 1
+          ? services.find((s) => key(s) === top(model, fileID(matches[0].root)))
+          : undefined
+      if (selected && (chosen || published.length)) {
+        const context = selected.definitions.find(
+          (c) => c.dir && matches[0].root.startsWith(c.dir + '/'),
+        )
+        if (context) {
+          const refs: [Proof, ...Proof[]] = [
+            { file: context.path, line: context.line, label: 'Compose service' },
+          ]
+          if (context.contextLine && context.contextLine !== context.line)
+            refs.push({ file: context.path, line: context.contextLine, label: 'Service build context' })
+          const mapping = selected.definitions
+            .flatMap((c) => c.ports.map((p) => ({ ...p, file: c.path })))
+            .find((p) => (chosen ? binding && p.target === binding : p.published === port))
+          if (mapping)
+            refs.push({
+              file: mapping.file,
+              line: mapping.line,
+              label: chosen ? 'Service port' : 'Published port',
+            })
+          hops.push({
+            kind: 'service',
+            node: composeID(context),
+            title: context.name,
+            proof: refs,
+            detail:
+              'Compose builds this service from ' +
+              context.dir +
+              '.' +
+              (mapping?.published
+                ? ' Port ' + mapping.published + ' maps to ' + mapping.target + '.'
+                : ''),
+          })
+          notes.push(
+            'The Compose service and build context are declared. The running deployment is unverified.',
+          )
+        }
       }
     }
     if (!matches.length)
