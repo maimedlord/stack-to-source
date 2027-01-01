@@ -267,11 +267,36 @@
   background: var(--raised);
   color: var(--text);
 }
-.guide-settings small {
+.guided-motion {
+  display: flex;
   grid-column: 1/-1;
-  line-height: 1.35;
-  font-size: 11px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
   color: var(--sub);
+}
+.guided-motion.reduced {
+  color: var(--warning-ink, #f4c78c);
+}
+.guided-motion .btn {
+  height: 28px;
+  padding-inline: 9px;
+  font-size: 11.5px;
+}
+.guided-motion.reduced .btn {
+  color: var(--active);
+  background: var(--active-soft, #193731);
+  border-color: var(--active-rim, #36685d);
+}
+.guided-motion.reduced .btn:hover {
+  background: var(--active-hover, #214941);
+}
+@media (pointer: coarse) {
+  .guided-motion .btn {
+    height: 34px;
+  }
 }
 .compact-speed {
   width: 32px;

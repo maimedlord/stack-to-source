@@ -58,6 +58,15 @@ test('damaged or unavailable settings cannot cause invalid timing or load arbitr
   )
 })
 
+test('only an explicit choice enables guided motion when the browser requests less motion', () => {
+  const favorite = { pace: 'presentation', motion: 'straight', read: 6000 }
+  for (const allowGuidedMotion of [undefined, null, false, 1, 'true', [], {}]) {
+    assert.deepEqual(load({ [key]: JSON.stringify({ ...favorite, allowGuidedMotion }) }), favorite)
+  }
+  const enabled = { ...favorite, allowGuidedMotion: true }
+  assert.deepEqual(load({ [key]: JSON.stringify(enabled) }), enabled)
+})
+
 test('every preset is editable and a custom zero-duration move retains the independent reading time', () => {
   const totals = [3500, 0, 500, 1500, 3000, 5000]
   assert.deepEqual(

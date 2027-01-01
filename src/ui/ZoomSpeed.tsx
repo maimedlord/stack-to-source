@@ -44,9 +44,10 @@ function usePreferences() {
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [media] = useState(() => matchMedia('(prefers-reduced-motion: reduce)'))
-  const [reduced, setReduced] = useState(media.matches)
+  const [systemReduced, setSystemReduced] = useState(media.matches)
+  const reduced = systemReduced && !prefs.allowGuidedMotion
   useEffect(() => {
-    const update = () => setReduced(media.matches)
+    const update = () => setSystemReduced(media.matches)
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
   }, [media])
@@ -55,8 +56,12 @@ function usePreferences() {
     setPrefs(next)
     setAvailable(storeTimings(next))
   }
+  function toggleGuidedMotion() {
+    save({ ...prefs, allowGuidedMotion: !prefs.allowGuidedMotion })
+  }
   function choose(value: string, fromSettings = false) {
     if (value === 'settings') setSettingsOpen(true)
+    else if (value === 'toggle-motion') toggleGuidedMotion()
     else if (value === 'custom' && prefs.custom)
       save({ ...prefs, pace: 'custom', read: prefs.custom.read })
     else if (Object.hasOwn(presets, value)) {
@@ -89,6 +94,7 @@ function usePreferences() {
     adjust,
     setReading,
     setMotion,
+    toggleGuidedMotion,
     restore: () => save({ ...defaults, motion: prefs.motion }),
     reduced,
     available,
@@ -161,6 +167,38 @@ function Setting({
   )
 }
 
+// Only offer an override when the browser asks for reduced motion. Keep the
+// way back visible after opting in, even if the system setting later changes.
+function useMotionAction() {
+  const { prefs, reduced, timing, toggleGuidedMotion } = useTimingPreferences()
+  const hasZoom = timing.zoomIn > 0 || timing.zoomOut > 0
+  if (!prefs.allowGuidedMotion && !(reduced && hasZoom)) return
+  return {
+    label: prefs.allowGuidedMotion ? 'Follow system' : 'Enable zooms',
+    detail: prefs.allowGuidedMotion
+      ? 'Journeys and feature paths use your chosen timings. Other map controls follow your system.'
+      : 'Your browser requests reduced motion. You can turn on animated zooms just for journeys and feature paths.',
+    toggle: toggleGuidedMotion,
+  }
+}
+
+export function GuidedMotionControl({ settings = false }: { settings?: boolean }) {
+  const action = useMotionAction()
+  const { reduced, available } = useTimingPreferences()
+  if (!action) return null
+  return (
+    <div className={'guided-motion' + (reduced ? ' reduced' : '')}>
+      <span aria-live="polite">
+        {settings ? action.detail : reduced ? 'Reduced motion · Zooms off' : 'Using selected timings'}
+        {!settings && !available && ' · This tab only'}
+      </span>
+      <button className="btn" type="button" title={action.detail} onClick={action.toggle}>
+        {action.label}
+      </button>
+    </div>
+  )
+}
+
 export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
   const {
     prefs: { pace: speed },
@@ -168,6 +206,7 @@ export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
     choose,
     options: speeds,
   } = useTimingPreferences()
+  const action = useMotionAction()
   const selected = speeds.find((o) => o.id === speed)!
   const hint = reduced
     ? 'Reduced motion is on. Guided zooms are instant.'
@@ -186,6 +225,7 @@ export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
           {name} · {rate}
         </option>
       ))}
+      {compact && action && <option value="toggle-motion">{action.label}</option>}
       <option value="settings">Customize timings…</option>
     </Setting>
   )
@@ -196,7 +236,6 @@ export function GuideSettings() {
     prefs: { motion, read },
     setMotion,
     setReading,
-    reduced,
   } = useTimingPreferences()
   const reading = String(read / 1000)
   const readTimes = Array.from(new Set([1, 2, 4, 6, read / 1000])).sort((a, b) => a - b)
@@ -226,7 +265,7 @@ export function GuideSettings() {
           </option>
         ))}
       </Setting>
-      {reduced && <small>Reduced motion is on. Zooms are instant.</small>}
+      <GuidedMotionControl />
     </div>
   )
 }

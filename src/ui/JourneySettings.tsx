@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { RotateCcw, Settings, X, ChevronDown, Palette, Timer } from 'lucide-react'
 import { AppearanceSettings } from './AppearanceSettings'
 import { seconds, timingControls, timingKeys, type JourneyTiming } from '../map/timing'
-import { useTimingPreferences } from './ZoomSpeed'
+import { GuidedMotionControl, useTimingPreferences } from './ZoomSpeed'
 import { TimingPreview } from './TimingPreview'
 
 function TimingControl({ part }: { part: keyof JourneyTiming }) {
@@ -98,6 +98,7 @@ function JourneySettings({ close }: Props) {
   return (
     <>
       <div className="timing-content" onChange={() => setRestored(false)}>
+        <GuidedMotionControl settings />
         <div className="timing-heading">
           <label className="timing-depth">
             Preview
@@ -147,11 +148,6 @@ function JourneySettings({ close }: Props) {
         <p className="timing-note">
           One level doubles or halves magnification. Choose a longer time for a slower zoom.
         </p>
-        {reduced && (
-          <p className="timing-note reduced">
-            Reduced motion is on. Map moves are instant and the preview steps between views.
-          </p>
-        )}
       </div>
       <div className="timing-footer">
         <button
