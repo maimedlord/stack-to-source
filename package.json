@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Zoom from a software system to a single line of code on one continuous, local map.",
+  "author": "Alex Haas (https://github.com/maimedlord)",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",

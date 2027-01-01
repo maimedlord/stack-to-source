@@ -2,23 +2,29 @@
 
 **Zoom from an entire software system to a single line of code on one continuous map.**
 
-Point at a service and scroll. Its folders, files, functions and source appear in place. Follow a connection to see where a request goes, then zoom back out to see how that code fits into the application. Everything runs locally.
+Created by [Alex Haas (@maimedlord)](https://github.com/maimedlord).
 
-**[Watch the browser-to-database walkthrough on YouTube (4:40)](https://youtu.be/R45szPvSXZM)**
+Point at a service and scroll to reveal its folders, files, functions and source in place. Follow a request to the database, then zoom back out to see how the code fits into the application. Stack to Source analyzes your files locally.
+
+**[Watch the Parcel Harbor walkthrough on YouTube (6:57)](https://youtu.be/2LROQz5KriY)**
+
+Follow **Place order** from Next.js through FastAPI to PostgreSQL. Try adaptive zoom and autoplay, then see how a manually saved feature path connects the outbox, RabbitMQ and a shipping worker.
 
 <!-- github-only -->
 
-[<img src="https://i.ytimg.com/vi/R45szPvSXZM/maxresdefault.jpg" alt="Play Stack to Source's browser-to-database walkthrough on YouTube" width="560">](https://youtu.be/R45szPvSXZM)
+[<img src="docs/parcel-harbor.jpg" alt="Watch Stack to Source trace a checkout in Parcel Harbor on YouTube" width="640">](https://youtu.be/2LROQz5KriY)
 
-[Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Chapters and source links](docs/walkthrough.md) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
+[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
 
 <!-- /github-only -->
 
-![The checkout request journey through the web client, Nginx, the API and PostgreSQL](docs/overview.png)
+Parcel Harbor is the example built for the video. The bundled demo, **Orbit Store**, lets you try the same controls on a checkout that passes through Nginx.
+
+![Orbit Store checkout from the web client through Nginx and the API to PostgreSQL](docs/overview.png)
 
 ## Start and stop
 
-Use Git and Node.js 24 LTS with npm. The commands below work in a Linux shell, including Ubuntu on WSL 2. The npm commands are also available from PowerShell.
+Use Git and Node.js 24 with npm. The project requires Node.js 22.18 or newer. The commands below work in a Linux shell, including Ubuntu on WSL 2. The npm commands are also available from PowerShell.
 
 ```sh
 git clone https://github.com/maimedlord/stack-to-source.git
@@ -28,20 +34,20 @@ npm run build
 npm start
 ```
 
-Open [the local map](http://127.0.0.1:4173/) in a browser. The viewer starts with Orbit Store, an example application with 18 files, three automatically detected requests and three guided feature paths. It needs no cloud account, API key, database or running copy of the application you want to explore. Press **Ctrl+C** in the server terminal to stop it.
+Open [the local map](http://127.0.0.1:4173/) in a browser. Orbit Store opens with five services, 18 files, three automatically detected requests and three saved feature paths. It needs no cloud account, API key, database or running copy of the application you want to explore. Press **Ctrl+C** in the server terminal to stop it.
 
-On Linux or WSL, `./start.sh` also works directly after cloning. It installs missing dependencies, builds when needed and starts the viewer. Use `./start.sh --stop` to stop that instance from another terminal. If the default port is busy, use `./start.sh --port 4174` and `./start.sh --stop --port 4174`.
+On Linux or WSL, you can also run `./start.sh` after cloning. It installs dependencies if `node_modules` is absent, builds when needed and starts the viewer. Use `./start.sh --stop` to stop that instance from another terminal. If the default port is busy, use `./start.sh --port 4174` and `./start.sh --stop --port 4174`.
 
 ## Try the demo
 
 1. Point at **API server → services → inventory.py** and scroll in. Keep the pointer over the file. The SQL that updates stock becomes readable inside `reserve_stock`.
-2. Under **Connections here**, follow `checkout` to its caller or `products` to the corresponding database table. Click a connection to inspect the lines that explain it.
-3. Press **F** to fit the whole map. Under **Request journeys**, open **POST /api/checkout**. Choose **Play journey** to follow the request automatically or **Start journey** to step through it with **]** and **[**.
+2. Under **Connections here**, select `checkout` to see where it calls `reserve_stock`, or `products` to visit the table it updates. Click a connection to inspect the lines that explain it.
+3. Press **F** to fit the whole map. Under **Request journeys**, open **POST /api/checkout**. Choose **Play journey** to follow the request to the selected destination or **Start journey** to step through it with **]** and **[**.
 4. Open the project menu and select **Explore this app**. Search for `readBrowserFiles` to see how Stack to Source reads a folder.
 
 ## Request journeys
 
-Open a request in the Explorer to see what the imported files can establish about its path. The map highlights one destination at a time. Select a step to zoom to its primary line. Each reference under that step opens the source reader at the cited line. **Show on map** returns to the same journey.
+Open a request in the Explorer to see what the imported files can establish about its path. Each destination has its own sequence of steps. Select a step to zoom to its primary line. Each reference under that step opens the source reader at the cited line. **Show on map** returns to the same journey.
 
 In Orbit Store, the **Place order** button calls `checkout`. The browser sends `POST /api/checkout`. The Nginx location forwards it to an upstream on port 8000. The systemd unit shows which Python application starts on that port. The application registers a router that handles the request.
 
@@ -56,14 +62,14 @@ Choose a destination to follow either operation reached from this handler.
 
 - Click a file, function or table to find requests that touch it. For example, inspecting `orders` opens the order branch when you choose checkout.
 - Use **Copy journey references** to copy the selected branch's steps and file locations. The list includes any gaps and possible matches for review. It omits source snippets. Check the names and paths before sharing.
-- A **Partial journey** explains missing or conflicting evidence. Inspect candidate references or choose **Attach configuration** to add a missing proxy configuration, service file or SQL schema. The viewer rescans the files and returns to the request.
+- Expand **Partial journey** to see what evidence is missing or conflicting. Inspect candidate references or choose **Attach configuration** to add a missing proxy configuration, service file or SQL schema. The viewer analyzes the current snapshot with the extra files and reopens the request if it can still identify it.
 - On a phone, open the Explorer to select a journey. Tap the compact step title to reopen the list, or the code icon to read the current line.
 
 The analyzer builds these journeys from the files. Try opening `examples/marketplace` as a regular folder. It finds the requests without the demo layout or the hand-authored **Feature paths**.
 
 ### Play a journey or step through it
 
-Choose a destination, then select **Play journey** to follow every step to the last available source reference. **Pause** holds the current view, even partway through a zoom or a connection highlight. **Resume** continues from there. At the last step, **Replay** starts again from the beginning.
+Choose a destination, then select **Play journey** to follow the selected branch to its last step. **Pause** holds the current view, even partway through a zoom or a connection highlight. **Resume** continues from there. At the last step, **Replay** starts again from the beginning.
 
 For manual control, choose **Start journey**, use **[** and **]** or select any step. **Play journey** can continue from that step. Choosing another step or moving the map by hand ends playback. Opening the source reader or switching tabs pauses it. The same controls work in **Feature paths** with **Start path** and **Play path**.
 
@@ -73,10 +79,10 @@ The default is **0.8 seconds per zoom level** in both directions. One level doub
 
 Open the **Settings** gear or choose **Zoom speed → Customize timings…**. Under **Journey timing**, adjust **Zoom out** and **Zoom in** independently. Larger values make the camera move more slowly. Choose a depth from one to eight levels each way and select **Play preview**. This example leaves your map in place. If you were playing a journey, choose **Done**, then **Resume**.
 
-- **Hold per file** highlights each file among its neighbors for 0.4 seconds by default. A 0.5-second pan is split around a 0.6-second connection highlight. Short moves in the same file skip these holds. **Read code** gives you 2 seconds after arrival during playback. These times stay the same at every depth.
-- Edits save automatically as **Custom** in this browser for this viewer. You can switch presets and return to **Custom**. Previously saved zoom times now apply per level. **Restore defaults** clears the saved custom timings and keeps your camera choice.
+- **Hold per file** highlights each file among its neighbors for 0.4 seconds by default. A 0.5-second pan is split around a 0.6-second connection highlight. Short moves in the same file skip these holds. **Read code** gives you 2 seconds after arrival before playback advances. These times stay the same at every depth.
+- Timing edits save automatically as **Custom** for this viewer address. If browser storage is unavailable, changes last only for the current tab. You can switch presets and return to **Custom**. Previously saved zoom times now apply per level. **Restore defaults** clears the saved custom timings and keeps your camera choice.
 - The Explorer's **Zoom speed** menu also offers **Fast** (0.125 seconds per level), **Normal** (0.375), **Slow** (0.75) and **Presentation** (1.25). These presets skip file holds. **Instant** and the system's reduced-motion setting skip map animation. **Read time** adjusts the wait after arrival.
-- **Camera** defaults to **Straight**. The map zooms straight out, pans at a fixed scale, then zooms straight in. Choose **Curved** to start panning during the zoom. Camera changes apply to the next move.
+- **Camera** defaults to **Straight**. For moves between files, the map zooms straight out, pans at a fixed scale, then zooms straight in. Choose **Curved** to start panning during the zoom. Camera changes apply to the next move.
 
 On a phone or with the Explorer closed, use the play button and the gauge icon for playback and zoom speed. Tap the step title to reopen the full controls. On phones, this pauses playback while the list covers the map.
 
@@ -88,16 +94,16 @@ A journey is a static explanation of a possible path. It cannot tell you which c
 
 **Source complete** means the selected destination has a continuous chain of cited source lines. For a browser journey that reaches a table, the chain starts at a browser event or a React effect, follows the frontend code into an HTTP request and handler, and ends at a database operation and its table or view declaration. Expand the summary above the steps to inspect individual stages. Select a stage to jump to its evidence.
 
-**Deployment unverified** is independent of source completeness. For example, an app served directly by an application server can have a complete source journey without Nginx or a systemd unit. A conflicting proxy rule, an external destination or an ambiguous handler can still prevent a route match. A configured launcher or local fallback is evidence of a possible setup. No runtime agent, database connection or logging change is required.
+**Deployment configured** means the viewer matched a proxy and service configuration to a handler. Even then, the files cannot establish that the service is running. **Deployment unverified** is independent of source completeness. For example, an app served directly by an application server can have a complete source journey without Nginx or a systemd unit. A conflicting proxy rule, an external destination or an ambiguous handler can still prevent a route match. A configured launcher or local fallback is evidence of a possible setup. No runtime agent, database connection or logging change is required.
 
 ### Read the counts
 
-On larger imports, use the origin selector to switch between **Browser**, **Test**, **Background job**, **API client** and **All origins**. The analyzer uses file locations and event evidence to classify origins. Where multiple apps are identified, use **All apps** to narrow the view. Search by route, caller file, function or table. The Explorer remembers your filters while you follow a journey.
+When the analyzer detects multiple origins, the selector lists the ones it found. It uses file locations and event evidence to classify requests as **Browser**, **Test**, **Background job** or **API client**. If there are browser requests, the Explorer starts with those. Choose **All origins** to include the rest. If multiple apps appear, select one from **All apps**. With more than six requests, you can also search by route, caller file, function or table. The Explorer remembers your filters while you follow a journey.
 
 | Filter | What it counts |
 | --- | --- |
 | **To table** | A request with a traced operation and table or view, with no gaps in any reported destination. |
-| **Response** | A traced result such as a data response, file metadata or an in-memory update. These are counted separately from database journeys. |
+| **Response** | A request traced to a result such as returned data, file metadata or an in-memory update, with no database operation or gaps. |
 | **Partial** | A request with missing or conflicting evidence in at least one destination. Open it for details. |
 
 Each row represents a logical request at a call site. Multiple controls can use the same endpoint. A conditional URL can produce more than one row when both alternatives are known. A retry within the same helper and multiple SQL operations behind one request do not increase the request count. Choose a destination to inspect each operation independently. A complete branch can appear inside a request that also has an incomplete branch.
@@ -107,7 +113,7 @@ Each row represents a logical request at a call site. Multiple controls can use 
 - **Browser** — DOM and JSX event bindings, React effects, imported hooks, callback props, context actions, and calls to shared `fetch` or method-based clients. Supported expressions include literal paths, parameter segments, string concatenation, simple URL builders and method defaults.
 - **Routing** — local and loopback paths, root-relative app entry points, static Next.js rewrites, Nginx locations and upstreams, systemd commands, Uvicorn launchers, FastAPI application factories, mounted routers, explicit registration callbacks and common Express registrations. Application boundaries help separate identical routes and schemas.
 - **Backend** — directly resolved helpers, Python class instances, typed and injected services, forwarded arguments and selected thread-pool callbacks.
-- **Storage** — executed SQL, joins, `CREATE TABLE` and `CREATE VIEW` declarations in SQL files or embedded schema scripts, and supported SQLAlchemy statements linked to `__tablename__`. Unused SQL examples do not establish an operation.
+- **Storage** — SQL passed to database calls, joins, `CREATE TABLE` and `CREATE VIEW` declarations in SQL files or embedded schema scripts, and supported SQLAlchemy statements linked to `__tablename__`. Unused SQL examples do not establish an operation.
 
 Static analysis can miss runtime URLs, conditional middleware, indirect callbacks, generated queries, complex ORM relationships and dynamically loaded code. The counts describe discovered requests and destinations. They do not measure the share of all possible runtime paths. Unknown steps stay open for review. The Explorer shows up to 250 local requests. Database tracing checks shorter paths first and reports when it reaches a limit of 22 call levels, 1,200 visits, 3,600 queued paths or 96 destinations per request.
 
@@ -117,11 +123,11 @@ Static analysis can miss runtime URLs, conditional middleware, indirect callback
 
 Select **Open repository → Choose a folder** and choose a project or subtree. The browser may use the word *upload* in its permission prompt. The viewer reads the selected files locally in your tab and does not upload them or execute their contents.
 
-- Use **Attach configuration** to add files outside the repository, such as a systemd unit, an Nginx proxy configuration or PostgreSQL and Redis settings. Compose files inside the repository are recognized automatically.
+- Choose **Attach configuration** in the Explorer or **Open repository → Attach service files** to add files outside the repository, such as a systemd unit, an Nginx proxy configuration or PostgreSQL and Redis settings. Compose files inside the repository are recognized automatically.
 - Select a folder and choose **Map as service** to give it a name, role and port. Add a connection from the inspector if the analyzer missed one.
-- Use **+** next to **Feature paths** to save a walk across files, functions and services.
+- Use **+** next to **Feature paths** to choose files, functions and services in the order you want to visit them. Name the path and select **Save path**. This lets you follow asynchronous work, such as a queue publisher and a worker, even when the analyzer cannot connect them.
 
-Browser selections are snapshots. Reopen the folder to load changes or after refreshing the page. The project menu keeps recent selections in memory for the session. Handwritten labels, connections and feature paths are stored in this browser's local storage for the viewer address and project identity. These may include file paths and symbol names. Clearing site data removes the annotations. The viewer does not put source file contents into local storage.
+Browser selections are snapshots. Reopen the folder to load changes or after refreshing the page. The project menu keeps recent selections in memory until you reload or close the tab. Handwritten labels, connections and feature paths are stored in this browser's local storage for the viewer address and project identity. These may include file paths and symbol names. Clearing site data removes the annotations. The viewer does not put source file contents into local storage.
 
 ### Start with a repository and external service files
 
@@ -145,14 +151,16 @@ Open [the map on port 4174](http://127.0.0.1:4174/). Replace the example paths w
 | Pan | Drag or use the arrow keys |
 | Inspect a component, line or connection | Click |
 | Focus a component | Double-click |
-| Search services, routes, files and symbols | **Ctrl+K** or **/** |
+| Search services, routes, files and symbols | **Ctrl+K**, **⌘K** or **/** |
 | Zoom in or out | **+** or **−** |
 | Fit the system | **F** or **0** |
 | Revisit a view | **Alt+←** or **Alt+→** |
 | Step through a request journey or feature | **[** or **]** |
 | Clear a selection or close a panel | **Esc** |
 
-The Explorer and breadcrumbs track your position. The minimap shows the area in view. Change connection visibility from the **Connections** menu. The **?** button also opens the [illustrated guide](http://127.0.0.1:4173/guide).
+The Explorer and breadcrumbs track your position. The minimap shows the area in view. Change connection visibility from the **Connections** menu.
+
+Press **?** for Help and shortcuts, or tap the question mark in the bottom bar on a phone. Help links to the Parcel Harbor video. In the production build, choose **Open the illustrated guide** to read the [local guide](http://127.0.0.1:4173/guide) in a new tab.
 
 ## How to read the map
 
@@ -165,7 +173,7 @@ The directory tree supplies the hierarchy. A browser worker parses source and co
 
 ## Development
 
-After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for `--repo` and `--config`.
+After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for `--repo`, `--config`, the local guide and third-party notices.
 
 ```sh
 npm test
@@ -192,4 +200,9 @@ When reporting a problem, use a small reproducible example with invented data. R
 
 Stack to Source is **source-available** under the [Stack to Source License 1.0](LICENSE). You can use it at work, modify it and share it for free with attribution. You can earn money from work you do with the app. You may not monetize the app itself or a fork, including through paid hosting or paid features.
 
-Credit [Stack to Source by maimedlord and contributors](https://github.com/maimedlord/stack-to-source) when sharing a copy or hosting a version. Third-party libraries, fonts and icons retain their own licenses. The build generates [third-party notices](http://127.0.0.1:4173/third-party-notices.txt) in `dist/third-party-notices.txt`.
+Keep the copyright and attribution notices intact. Include the license and the following credit with each distributed copy. Make both accessible in the interface when sharing or hosting the app. Identify modified versions as modified.
+
+Stack to Source by maimedlord and contributors<br>
+<https://github.com/maimedlord/stack-to-source>
+
+Third-party libraries, fonts and icons retain their own licenses. The build generates [third-party notices](http://127.0.0.1:4173/third-party-notices.txt) in `dist/third-party-notices.txt`.

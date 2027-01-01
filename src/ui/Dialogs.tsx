@@ -536,7 +536,8 @@ export function Help({ close, model }: Close & { model: Model }) {
         <p>
           Choose <b>Start journey</b> to step through the request yourself or <b>Play journey</b> to
           follow it automatically. Pause on a connection or open a source reference, then resume when
-          ready. The same controls work in feature paths.
+          ready. The same controls work in feature paths. A dashed <b>Path order</b> line shows the
+          reading order you chose when there is no direct connection on the map.
         </p>
         <p>
           The <b>Straight</b> camera keeps each step centered while zooming. Choose <b>Curved</b> to pan
@@ -561,7 +562,18 @@ export function Help({ close, model }: Close & { model: Model }) {
             Open the illustrated guide <ArrowUpRight size={15} aria-hidden="true" />
           </a>
         )}
+        <a
+          className="help-guide"
+          href="https://youtu.be/2LROQz5KriY"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Watch the Parcel Harbor walkthrough on YouTube <ArrowUpRight size={15} aria-hidden="true" />
+        </a>
         <div className="credits">
+          <a href="https://github.com/maimedlord" rel="noopener noreferrer" target="_blank">
+            Created by Alex Haas <ArrowUpRight size={13} aria-hidden="true" />
+          </a>
           <a
             href="https://github.com/maimedlord/stack-to-source"
             rel="noopener noreferrer"

@@ -39,6 +39,7 @@ await writeFile(
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Alex Haas">
 <title>Stack to Source · User guide</title>
 <link rel="icon" href="/stack-to-source.svg">
 <style>
