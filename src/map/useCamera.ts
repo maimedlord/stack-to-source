@@ -155,7 +155,9 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
     (target: Camera, mode: Tween['mode'] = 'fly', ms = 415, plan?: Tween['plan']) => {
       if (!plan) onManual()
       stop()
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches || ms === 0) {
+      // Guided moves already have their effective duration from useGuideSettings.
+      // Independent map controls always follow the browser's motion preference.
+      if (ms === 0 || (!plan && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
         paint(target)
         return
       }

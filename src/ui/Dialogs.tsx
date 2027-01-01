@@ -546,6 +546,11 @@ export function Help({ close, model }: Close & { model: Model }) {
           playback waits after arrival.
         </p>
         <p>
+          If your browser requests reduced motion, the map jumps between steps. Select a speed other than{' '}
+          <b>Instant</b>, then choose <b>Enable zooms</b> to animate journeys, feature paths and the
+          timing preview. Choose <b>Follow system</b> to undo this preference.
+        </p>
+        <p>
           Open <b>Settings → Journey timing</b> to preview different depths and adjust zooming in and out
           separately. One level doubles or halves magnification. Increase <b>Hold per file</b> for more
           time to spot each file among its neighbors.

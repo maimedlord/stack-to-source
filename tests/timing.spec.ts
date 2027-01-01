@@ -236,6 +236,39 @@ test('reduced motion respects custom reading time and storage failures keep work
   await expect(page.getByLabel('Read time')).toHaveValue('1.25')
 })
 
+test('the motion choice applies to the timing preview and survives a reload until defaults are restored', async ({
+  page,
+}) => {
+  await open(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await settings(page)
+  await dialog(page).getByRole('button', { name: 'Enable zooms' }).click()
+  const sample = dialog(page).locator('.timing-map > g').first()
+  await button(page, 'Play preview').click()
+  await page.clock.fastForward(400)
+  await expect(sample).toHaveAttribute('transform', /scale\(1\.41/)
+  await button(page, 'Done').click()
+  await page.clock.resume()
+  await page.reload()
+  await button(page, 'POST /api/checkout').click()
+  await expect(button(page, 'Follow system')).toBeVisible()
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000))
+  await button(page, 'Play journey').click()
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'true')
+  await page.clock.fastForward(800)
+  await settings(page)
+  await button(page, 'Restore defaults').click()
+  await expect(dialog(page).getByRole('button', { name: 'Enable zooms' })).toBeVisible()
+  await button(page, 'Done').click()
+  await button(page, 'Resume journey').click()
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false')
+  await expect(line(page)).toContainText('Place order')
+  await page.clock.resume()
+  await page.reload()
+  await button(page, 'POST /api/checkout').click()
+  await expect(button(page, 'Enable zooms')).toBeVisible()
+})
+
 test('the compact gauge opens timings, accepts precise values, and keeps all settings reachable', async ({
   page,
 }) => {
