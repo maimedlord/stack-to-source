@@ -1,7 +1,19 @@
 import type { SyntaxNode } from '@lezer/common'
 import { basename, dirname, type Item, type Model, type Proof, fileID } from '../model'
+import type { ComposeProjects } from './compose'
 import type { Binding } from './http'
 import type { Facts } from './parse'
+
+export function normalize(path: string) {
+  const parts: string[] = []
+  for (const p of path.split('/')) {
+    if (p === '..') {
+      if (!parts.length) return ''
+      parts.pop()
+    } else if (p && p !== '.') parts.push(p)
+  }
+  return parts.join('/')
+}
 
 // These small syntax helpers operate on the tree already parsed by the worker.
 // An imported application is never evaluated, required or imported as live code.
@@ -23,6 +35,7 @@ export class SourceFile {
   readonly text: string
   readonly file: Item
   readonly bindings = new Map<string, Binding>()
+  readonly reexports = new Map<string, Binding>()
   readonly nodes = new Map<string, SyntaxNode[]>()
   constructor(
     model: Model,
@@ -40,11 +53,16 @@ export class SourceFile {
       'FunctionDefinition',
       'FunctionDeclaration',
       'ClassDefinition',
+      'MethodDeclaration',
+      'MethodInvocation',
+      'LocalVariableDeclaration',
       'JSXAttribute',
       'JSXOpenTag',
       'JSXSelfClosingTag',
       'ReturnStatement',
       'ForStatement',
+      'IfStatement',
+      'ParamList',
       'String',
       'ObjectExpression',
     ])
@@ -143,7 +161,11 @@ export function resolveSymbol(files: Sources, f: SourceFile, name: string) {
   if (!imp) return member ? undefined : f.symbol(base)
   const target = files.get(imp.target)
   if (!target) return
-  if (member) return imp.name === '*' ? target.symbol(member) : undefined
+  if (member) {
+    if (imp.name === '*') return target.symbol(member)
+    const method = target.symbol(imp.name + '.' + member)
+    return method?.info === 'Exported object method' ? method : undefined
+  }
   if (imp.name === 'default') {
     const exported = target.text.match(
       /\bexport\s+default\s+(?:(?:async\s+)?(?:function|class)\s+)?([\w$]+)/,
@@ -163,7 +185,14 @@ const serverDir = /^(?:backend|server|api)$/i
 export class Applications {
   private roots = new Set<string>()
   private homes = new Map<string, Proof[]>()
-  constructor(files: Sources) {
+  project(path: string) {
+    return this.compose.project(path)
+  }
+  constructor(
+    files: Sources,
+    readonly compose: ComposeProjects,
+  ) {
+    for (const root of compose.roots) if (root) this.roots.add(root)
     const clients = new Set<string>(),
       servers = new Set<string>()
     for (const f of files.values()) {
@@ -219,7 +248,12 @@ export class Applications {
   }
   local<T>(path: string, items: T[], file: (item: T) => string) {
     const root = this.of(path)
-    if (!root && !this.roots.has('')) return items
-    return items.filter((item) => this.of(file(item)) === root || file(item).startsWith('attached/'))
+    const project = this.project(path)
+    return items.filter((item) => {
+      const candidate = file(item)
+      if (candidate.startsWith('attached/')) return true
+      if (this.project(candidate) !== project) return false
+      return (!root && !this.roots.has('')) || this.of(candidate) === root
+    })
   }
 }

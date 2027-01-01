@@ -1,3 +1,4 @@
+import { methodChecks } from './method'
 import { contextActions } from './context'
 import { responseProof, memoryProof, reviewResponse } from './response'
 import { Rewrites } from './rewrites'
@@ -26,7 +27,8 @@ export type Query = {
   query: QueryRef
   target?: Item
   candidates: Item[]
-  orm?: boolean
+  orm?: 'SQLAlchemy' | 'SQLModel' | 'Drizzle' | 'Spring Data JPA' | 'Flask-SQLAlchemy'
+  gap?: string
   refs?: Proof[]
   schemaRefs?: Proof[]
 }
@@ -74,13 +76,20 @@ function step(
 function called(model: Model, link: Link) {
   const fn = model.items.get(link.to)!
   const caller = model.items.get(link.from)!
-  const call = at(link, 'Call in ' + caller.name)
+  const call = at(
+    link,
+    (link.label === 'injected' ? 'Returns injected value in ' : 'Call in ') + caller.name,
+  )
   const def = fn.file && fn.span ? proof(fn.file, fn.span.start, 'Function definition') : undefined
   return step(
     'call',
     def ? fn.id : caller.id,
     fn.name,
-    caller.name + ' calls ' + fn.name + '.',
+    caller.name +
+      (link.label === 'injected' ? ' returns the value injected by ' : ' calls ') +
+      fn.name +
+      (link.condition ? ' when ' + link.condition : '') +
+      '.',
     def || call,
     [call, ...(link.supporting || [])],
   )
@@ -234,6 +243,7 @@ function serverSteps(endpoint: Endpoint, hasService: boolean) {
 }
 function databaseBranch(ref: Query, hops: Hop[], gaps: string[], context: Proof[]): JourneyBranch {
   const { target, owner, query, file } = ref
+  if (ref.gap) gaps = gaps.concat(ref.gap)
   const verb = query.operation
   const action =
     verb === 'INSERT' || verb === 'REPLACE'
@@ -243,8 +253,19 @@ function databaseBranch(ref: Query, hops: Hop[], gaps: string[], context: Proof[
         : verb === 'SELECT'
           ? 'SELECT … FROM'
           : verb
-  const label = action + ' ' + query.name
-  const refs = [proof(file, query.executeLine, 'Database call')]
+  const label =
+    verb === 'RELATED'
+      ? 'Related rows in ' + query.name
+      : query.name
+        ? action + ' ' + query.name
+        : action
+  // For a session write, the model can come from a much earlier read.
+  // Lead with the mutation and keep the model's origin as evidence.
+  const write = ref.orm && /\.(?:add|delete)$/.test(query.executor)
+  const operationLine = write ? query.executeLine : query.line
+  const refs = [
+    write ? proof(file, query.line, 'Model reference') : proof(file, query.executeLine, 'Database call'),
+  ]
   if (query.statementLine !== query.line) refs.push(proof(file, query.statementLine, 'Statement start'))
   refs.push(...context, ...(ref.refs || []))
   const steps = hops.concat(
@@ -252,13 +273,26 @@ function databaseBranch(ref: Query, hops: Hop[], gaps: string[], context: Proof[
       'sql',
       owner.id,
       label,
-      owner.name +
-        ' passes the ' +
-        (verb === 'JOIN' ? 'query joining ' + query.name : verb + ' statement for ' + query.name) +
-        ' to ' +
-        query.executor +
-        '.',
-      proof(file, query.line, ref.orm ? 'SQLAlchemy operation' : 'SQL statement'),
+      !query.name
+        ? query.executor + ' requests database metadata without reading a table.'
+        : verb === 'RELATED'
+          ? query.executor + ' requests related rows through the cited Drizzle relation.'
+          : ref.orm
+            ? owner.name +
+              ' uses ' +
+              query.executor +
+              ' for a ' +
+              ref.orm +
+              ' operation on ' +
+              query.name +
+              '.'
+            : owner.name +
+              ' passes the ' +
+              (verb === 'JOIN' ? 'query joining ' + query.name : verb + ' statement for ' + query.name) +
+              ' to ' +
+              query.executor +
+              '.',
+      proof(file, operationLine, ref.orm ? ref.orm + ' operation' : 'SQL statement'),
       refs,
     ),
   )
@@ -278,6 +312,8 @@ function databaseBranch(ref: Query, hops: Hop[], gaps: string[], context: Proof[
         ],
       ),
     )
+  } else if (!query.name) {
+    gaps = gaps.concat('This SQL statement has no table destination.')
   } else {
     gaps = gaps.concat(
       ref.candidates.length > 1
@@ -288,7 +324,7 @@ function databaseBranch(ref: Query, hops: Hop[], gaps: string[], context: Proof[
     )
   }
   const review =
-    ref.candidates.length > 1
+    !target && ref.candidates.length > 1
       ? ref.candidates.slice(0, 8).map((c) => proof(c.file!, c.span!.start, 'Candidate schema'))
       : undefined
   return {
@@ -313,7 +349,7 @@ const branchLimit = 96
 export function inferJourneys(
   model: Model,
   index: HttpIndex,
-  proxies: ProxyIndex,
+  proxies: Map<string, ProxyIndex>,
   queries: Query[],
   bindings: EventBinding[],
   addresses: { owner: string; file: string; line: number }[],
@@ -321,9 +357,10 @@ export function inferJourneys(
   sources: Sources,
   onMatch: OnMatch,
 ) {
+  const guard = methodChecks(sources)
   const lookup = index.index()
   const rewrites = new Rewrites(sources)
-  const deployments = new Deployments(model)
+  const deployments = new Deployments(model, apps.compose)
   const calls = model.links.filter((l) => l.kind === 'calls' && l.evidence)
   const parents = group(calls, (l) => l.to)
   const children = group(calls, (l) => l.from)
@@ -353,7 +390,7 @@ export function inferJourneys(
       (l) =>
         l.evidence &&
         ((l.kind === 'configured' && ['PostgreSQL', 'Redis', 'MYSQL', 'MONGODB'].includes(l.label)) ||
-          (l.kind === 'uses' && l.label !== 'SQL')),
+          (l.kind === 'uses' && l.label !== 'SQL' && model.items.get(l.to)?.kind !== 'symbol')),
     ),
     (l) => l.from,
   )
@@ -391,14 +428,39 @@ export function inferJourneys(
     const site = client.site || { file: path, line: req.line }
     let origin = originOf(client)
     const capped = journeys.length >= journeyLimit
-    const nginx = proxies.match(target.path, target.port)
+    const nginx: import('./nginx').ProxyMatch = proxies
+      .get(apps.project(site.file))
+      ?.match(target.path, target.port) || { url: target.path, refs: [] }
     const rewrite =
       origin === 'browser' && !target.port ? rewrites.match(site.file, target.path) : undefined
     const proxy = nginx.blocked || nginx.refs.length ? nginx : rewrite || nginx
-    const routes = (verb: string) =>
-      apps
+    const routes = (verb: string) => {
+      const candidates = apps
         .local(site.file, lookup(verb, proxy.url), (t) => t.root)
         .filter((t) => origin === 'test' || !testFile(t.file))
+        .filter(
+          (t) => !client.fixture || (t.root === client.fixture.path && t.app === client.fixture.app),
+        )
+      if (origin !== 'test' || !site.file.endsWith('.py')) return candidates
+      // A route nested inside a pytest function exists for that test only.
+      // Other tests often register colliding catch-all paths on separate apps.
+      const inside = candidates.filter((t) => {
+        if (!testFile(t.file)) return true
+        const scope = sources
+          .get(t.file)
+          ?.symbols.find(
+            (s) =>
+              /^test_/.test(s.name) &&
+              s.symbolType === 'function' &&
+              s.span!.start < t.route.line &&
+              s.span!.end >= t.route.line,
+          )
+        if (!scope) return true
+        return t.file === site.file && scope.span!.start <= site.line && scope.span!.end >= site.line
+      })
+      const local = inside.filter((t) => t.file === site.file)
+      return local.length ? local : inside
+    }
     // The known URL is useful for review even if the method depends on
     // runtime input. Never choose a handler on the strength of a URL alone.
     const byPath =
@@ -423,7 +485,7 @@ export function inferJourneys(
           review: byPath,
           endpoint: undefined,
         }
-      : deployments.resolve(model, proxy, routes(method), target.port)
+      : deployments.resolve(model, proxy, routes(method), target.port, apps.project(site.file))
     if (capped) {
       if (!truncated) {
         model.warnings.push(
@@ -442,11 +504,15 @@ export function inferJourneys(
     const conflict =
       !!proxy.blocked ||
       (!endpoint && !!(proxy.target || review?.some((r) => r.label.includes('startup'))))
+    if (endpoint?.refs.some((p) => p.label === 'Default router prefix'))
+      deploymentNotes.push(
+        'The route uses a declared settings default. The running prefix may be overridden.',
+      )
     const verifiedDeployment =
       !!endpoint && !proxy.framework && hasService && hasProxy && !gaps.length && !deploymentNotes.length
 
     if (proxy.framework)
-      deploymentNotes.push('Next.js rewrite found. The active backend origin is unverified.')
+      deploymentNotes.push(proxy.framework + ' found. The active backend origin is unverified.')
     if (!hasProxy && !req.dynamic)
       deploymentNotes.push(
         'No proxy configuration was matched. The request may go directly to the application.',
@@ -488,7 +554,20 @@ export function inferJourneys(
           .flatMap((h) => h.proof)
           .filter((p) => !(p.file === path && p.line === req.line)),
       )
-      journey.branches = destinations(endpoint.owner.id, hops, gaps)
+      const rejection =
+        origin === 'test' && req.expectedError
+          ? proof(path, req.expectedError.line, 'Test expects HTTP ' + req.expectedError.status)
+          : undefined
+      journey.branches = destinations(endpoint.owner.id, hops, gaps, method, rejection)
+      if (
+        journey.branches.some((b) =>
+          b.hops.some((h) => h.proof.some((p) => p.label.startsWith('Conditional export'))),
+        )
+      ) {
+        journey.deploymentNotes.push(
+          'The selected database module depends on the runtime environment. Each alternative is shown separately.',
+        )
+      }
     } else {
       journey.branches.push({ status: 'partial', name: 'Unresolved route', hops, gaps, review })
     }
@@ -497,7 +576,17 @@ export function inferJourneys(
 
   // Keep each call chain independent. Never imply that sibling functions
   // invoke each other, even if the source happens to mention them in order.
-  function destinations(root: string, base: Hop[], notes: string[]) {
+  function destinations(root: string, base: Hop[], notes: string[], method: string, rejection?: Proof) {
+    let excluded: Proof | undefined, uncertain: Proof | undefined
+    function allowed(site: { file: string; line: number }) {
+      const check = guard(method, site)
+      if (!check.blocked && check.unknown) {
+        uncertain ||= check.unknown
+        return
+      }
+      if (!check.blocked) return check.refs
+      excluded ||= check.blocked
+    }
     const branches: JourneyBranch[] = []
     const resources: JourneyBranch[] = []
     const seen = new Set<string>()
@@ -505,13 +594,21 @@ export function inferJourneys(
       cut = false
     let furthest = base
     let memory: Hop[] | undefined
-    type Path = { node: string; prefix: Hop[]; ancestors: string[]; context: Bindings }
+    const alternatives = new Map<string, { name: string; hops: Hop[] }>()
+    const reached = new Set<string>()
+    type Path = {
+      node: string
+      prefix: Hop[]
+      ancestors: string[]
+      context: Bindings
+      conditions?: string[]
+    }
     const queue: Path[] = [{ node: root, prefix: base, ancestors: [], context: new Map() }]
     const expanded = new Set<string>()
     const hasTargets = productive.has(root)
-    function visit({ node, prefix, ancestors, context }: Path) {
+    function visit({ node, prefix, ancestors, context, conditions = [] }: Path) {
       if (ancestors.includes(node)) return
-      const key = node + '|' + JSON.stringify([...context])
+      const key = node + '|' + JSON.stringify([...context]) + JSON.stringify(conditions)
       if (expanded.has(key)) return
       expanded.add(key)
       if (
@@ -538,22 +635,46 @@ export function inferJourneys(
             ),
           )
       }
-      const links = children.get(node) || []
-      const direct = stores.get(node) || []
+      const reachable = (link: Link): Link[] => {
+        const refs = allowed(link.evidence!)
+        if (!refs) return []
+        return refs.length ? [{ ...link, supporting: [...(link.supporting || []), ...refs] }] : [link]
+      }
+      const links = (children.get(node) || []).flatMap(reachable)
+      const direct = (stores.get(node) || []).flatMap(reachable)
       const local = connections.local(node, links, context)
       for (const ref of statements.get(node) || []) {
+        const exec = allowed({ file: ref.file, line: ref.query.executeLine })
+        const statement = allowed({ file: ref.file, line: ref.query.statementLine })
+        if (!exec || !statement) continue
         if (branches.length + resources.length >= branchLimit) {
           cut = true
           break
         }
-        branches.push(
-          databaseBranch(
-            ref,
-            prefix,
-            notes,
-            connections.forQuery(local, ref.query.executor, ref.query.executeLine),
-          ),
-        )
+        if (rejection && /^(?:UPDATE|DELETE|INSERT|REPLACE|SAVE|CREATE)\b/.test(ref.query.operation)) {
+          branches.push({
+            status: 'partial',
+            name: 'Unverified write',
+            hops: prefix,
+            review: [rejection, proof(ref.file, ref.query.executeLine, 'Potential database write')],
+            gaps: notes.concat(
+              rejection.label +
+                '. The handler contains a write, but this test does not establish that the write is reached.',
+            ),
+          })
+          continue
+        }
+        const branch = databaseBranch(ref, prefix, notes, [
+          ...exec,
+          ...statement,
+          ...connections.forQuery(local, ref.query.executor, ref.query.executeLine),
+        ])
+        if (conditions.length) {
+          const labels = conditions.map((key) => alternatives.get(key)!.name)
+          branch.name += ' · ' + labels.join(' · ')
+          for (const key of conditions) reached.add(key)
+        }
+        branches.push(branch)
       }
       for (const link of direct) {
         if (branches.length + resources.length >= branchLimit) {
@@ -581,6 +702,12 @@ export function inferJourneys(
         })
       }
       for (const link of links) {
+        let choices = conditions
+        if (link.condition) {
+          const key = JSON.stringify([conditions, node, link.to, link.condition])
+          alternatives.set(key, { name: link.condition, hops: prefix.concat(called(model, link)) })
+          choices = conditions.concat(key)
+        }
         if (hasTargets && !productive.has(link.to)) continue
         if (cut || queue.length > 3600) {
           cut = hasTargets
@@ -595,12 +722,36 @@ export function inferJourneys(
           prefix: prefix.concat(called(model, link)),
           ancestors: next,
           context: connections.forward(local, link),
+          conditions: choices,
         })
       }
     }
     for (let i = 0; i < queue.length && !cut; i++) visit(queue[i])
+    for (const [key, option] of alternatives) {
+      if (reached.has(key)) continue
+      if (branches.length >= branchLimit) {
+        cut = true
+        break
+      }
+      branches.push({
+        status: 'partial',
+        name: option.name,
+        hops: option.hops,
+        gaps: notes.concat('No database operation was verified for this conditional module.'),
+      })
+    }
     // Keep an independent cache operation visible even when a SQL branch exists.
     branches.push(...resources.filter((r) => !branches.length || r.name.includes('.')))
+    if (uncertain)
+      branches.push({
+        status: 'partial',
+        name: 'Unresolved method guard',
+        hops: base,
+        review: [uncertain],
+        gaps: notes.concat(
+          'An HTTP method guard depends on a runtime value. The guarded operation is unverified.',
+        ),
+      })
     if (!branches.length && memory)
       branches.push({
         name: 'In-memory state',
@@ -635,6 +786,7 @@ export function inferJourneys(
         name: 'Handler',
         hops: furthest,
         gaps: notes.concat(
+          ...(excluded ? ['An HTTP method guard excludes a candidate path for ' + method + '.'] : []),
           'No supported database operation was resolved from ' +
             handler.name +
             '. ' +
@@ -644,7 +796,7 @@ export function inferJourneys(
                 ' that could not be verified as a standalone response.'
               : 'A standalone response could not be verified.'),
         ),
-        review: review?.refs,
+        review: excluded ? [excluded, ...(review?.refs || [])] : review?.refs,
       })
     }
     if (cut)

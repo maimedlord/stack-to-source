@@ -1,8 +1,18 @@
-import { Applications, SourceFile, testFile, type Sources } from './source'
-import { wirePython } from './wiring'
+import { shadowed } from './jsScope'
+import { wireFlask } from './flask'
+import { templateEvents } from './templates'
+import { catalogLinks } from './catalog'
+import { goLinks } from './go'
+import { rustLinks } from './rust'
+import { javaLinks } from './java'
+import { generatedClients } from './generated'
+import { drizzleMappings } from './drizzle'
+import { commonModules } from './common'
+import { Applications, SourceFile, testFile, normalize, type Sources } from './source'
+import { resolveRouterPrefixes, wirePython } from './wiring'
 import { pythonCalls } from './python'
-import { collectSchemas, mappedQueries, type Schema } from './database'
-import { parseDocument } from 'yaml'
+import { collectSchemas, mappedQueries, localConnection, type Schema } from './database'
+import { composeProjects, composeID, serviceKey } from './compose'
 import {
   type Model,
   type Input,
@@ -27,6 +37,16 @@ import { ProxyIndex } from './nginx'
 import { starts } from './systemd'
 import { inferJourneys, type Query, type EventBinding } from './journeys'
 
+export type Linker = (
+  from: Item,
+  to: Item | undefined,
+  kind: Link['kind'],
+  label: string,
+  path: string,
+  line: number,
+  note?: string,
+  supporting?: Proof[],
+) => void
 export type BuildRequest = {
   title: string
   inputs: Input[]
@@ -94,16 +114,6 @@ const rank: Role[] = [
   'normal',
 ]
 const cmp = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
-function normalize(path: string) {
-  const parts: string[] = []
-  for (const p of path.split('/')) {
-    if (p === '..') {
-      if (!parts.length) return ''
-      parts.pop()
-    } else if (p && p !== '.') parts.push(p)
-  }
-  return parts.join('/')
-}
 function absoluteImport(path: string, spec: string, py: boolean) {
   if (!py) {
     if (spec.startsWith('.')) return normalize(dirname(path) + '/' + spec)
@@ -114,78 +124,6 @@ function absoluteImport(path: string, spec: string, py: boolean) {
   return depth ? normalize(dirname(path) + '/' + '../'.repeat(depth - 1) + mod) : mod
 }
 
-type ComposeInfo = {
-  name: string
-  path: string
-  role: Role
-  port?: string
-  dir?: string
-  dependencies: string[]
-  line: number
-  end: number
-  image?: string
-}
-function composeInfo(input: Input, warnings: string[]): ComposeInfo[] {
-  if (!/^(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$/i.test(basename(input.path))) return []
-  try {
-    const doc = parseDocument(input.text, { schema: 'core', prettyErrors: false, logLevel: 'silent' })
-    if (doc.errors.length) throw Error()
-    const services = doc.toJS({ maxAliasCount: 40 })?.services
-    if (!services || typeof services !== 'object' || Array.isArray(services)) return []
-    const lines = input.text.split('\n')
-    return Object.entries(services)
-      .slice(0, 300)
-      .flatMap(([name, raw]) => {
-        if (typeof raw !== 'object' || !raw || !/^[\w.-]+$/.test(name)) return []
-        const s = raw as {
-          build?: string | { context?: string }
-          image?: string
-          depends_on?: string[] | object
-          ports?: (string | number | { target?: number })[]
-        }
-        const build = typeof s.build === 'string' ? s.build : s.build?.context
-        const dir =
-          build && typeof build === 'string' && !build.startsWith('/')
-            ? normalize(dirname(input.path) + '/' + build)
-            : undefined
-        const deps = Array.isArray(s.depends_on) ? s.depends_on : Object.keys(s.depends_on || {})
-        const image = typeof s.image === 'string' ? s.image.split('/').at(-1)!.split(':')[0] : undefined
-        const rawPort = s.ports?.[0]
-        const port = String(typeof rawPort === 'object' ? rawPort?.target : rawPort || '')
-          .split(':')
-          .at(-1)
-          ?.match(/^(\d+)/)?.[1]
-        const idx = lines.findIndex(
-          (l) =>
-            l.trim().startsWith(name + ':') ||
-            l.trim().startsWith('"' + name + '":') ||
-            l.trim().startsWith("'" + name + "':"),
-        )
-        const indent = idx < 0 ? 0 : lines[idx].search(/\S/)
-        let end = idx + 1
-        if (idx >= 0)
-          while (end < lines.length && (!lines[end].trim() || lines[end].search(/\S/) > indent)) end++
-        const role = roleOf(image || '') !== 'normal' ? roleOf(image!) : roleOf(name)
-        return [
-          {
-            name,
-            path: input.path,
-            role,
-            dir,
-            dependencies: deps.filter((n) => typeof n === 'string'),
-            port,
-            image,
-            line: Math.max(1, idx + 1),
-            end: Math.max(1, end),
-          },
-        ]
-      })
-  } catch {
-    warnings.push('Could not read services in ' + input.path + '. The source is still available.')
-    return []
-  }
-}
-const composeID = (c: ComposeInfo) => 'compose:' + c.path + '#' + c.name
 function configService(input: Input) {
   const name = basename(input.path).toLowerCase()
   if (name === 'nginx.conf' || (input.external && /\bproxy_pass\s/.test(input.text))) return 'nginx'
@@ -242,54 +180,60 @@ export function buildModel(request: BuildRequest): Model {
   })
   const services = new Map<string, Item>()
   const byDir = new Map<string, Item>()
-  function service(key: string, role: Role, port?: string, desc?: string) {
-    const id = serviceID(key)
+  function service(key: string, role: Role, port?: string, desc?: string, project = '') {
+    const id = serviceID(serviceKey(project, key))
     const item = add({
       id,
       kind: 'service',
       parent: root.id,
       role,
-      name: sample ? labels[role] || key : key,
+      name: sample ? labels[role] || key : project ? project + ' · ' + key : key,
       children: [],
       info: sample ? details[role] || key : desc || key,
       port: sample ? defaultPorts[role] : port,
       count: 0,
     })
     if (port && !item.port) item.port = port
-    services.set(key.toLowerCase(), item)
+    services.set(serviceKey(project, key), item)
     return item
   }
-  const config = inputs.flatMap((f) => composeInfo(f, warnings))
-  for (const c of config) {
-    const srv = service(c.name, c.role, c.port, c.image ? 'Compose · ' + c.image : 'Compose service')
-    if (c.dir && !byDir.has(c.dir)) byDir.set(c.dir, srv)
-    if (!srv.file) {
-      srv.file = c.path
-      srv.span = { start: c.line, end: c.end }
-      srv.lang = 'YAML'
+  const projects = composeProjects(inputs, warnings, roleOf)
+  const { config, project } = projects
+  const contexts = new Map<string, Set<Item>>()
+  for (const { first, role, port, detail, definitions } of projects.services) {
+    const srv = service(first.name, role, port, detail, dirname(first.path))
+    srv.file = first.path
+    srv.span = { start: first.line, end: first.end }
+    srv.lang = 'YAML'
+    for (const c of definitions) {
+      if (c.dir) {
+        if (!contexts.has(c.dir)) contexts.set(c.dir, new Set())
+        contexts.get(c.dir)!.add(srv)
+      }
+      // A service without a build context still has a real definition to zoom into.
+      // The alias keeps its parent file's path and original line numbers.
+      const section = add({
+        id: composeID(c),
+        name: basename(c.path),
+        parent: srv.id,
+        kind: 'file',
+        role: srv.role,
+        children: [],
+        count: 1,
+        info: 'Compose service · ' + c.name,
+        lang: 'YAML',
+        file: c.path,
+        span: { start: c.line, end: c.end },
+      })
+      if (section.parent === srv.id) srv.count++
     }
-    // A service without a build context still has a real definition to zoom into.
-    // The alias keeps its parent file's path and original line numbers.
-    const section = add({
-      id: composeID(c),
-      name: basename(c.path),
-      parent: srv.id,
-      kind: 'file',
-      role: srv.role,
-      children: [],
-      count: 1,
-      info: 'Compose service · ' + c.name,
-      lang: 'YAML',
-      file: c.path,
-      span: { start: c.line, end: c.end },
-    })
-    if (section.parent === srv.id) srv.count++
   }
+  for (const [dir, matches] of contexts) if (matches.size === 1) byDir.set(dir, [...matches][0])
   const analysis = new Map<string, Facts>()
   const symbols = new Map<string, Item[]>()
   const tables = new Map<string, Item[]>()
   const http = new HttpIndex()
-  const proxies = new ProxyIndex()
+  const proxies = new Map<string, ProxyIndex>()
   const addresses: { owner: string; file: string; line: number }[] = []
   const queries: Query[] = []
   const events: EventBinding[] = []
@@ -303,21 +247,31 @@ export function buildModel(request: BuildRequest): Model {
       input.external ||
       /\.(?:conf|nginx)$/i.test(path) ||
       /nginx|sites-enabled|sites-available/i.test(path)
-    )
-      proxies.add(path, text)
+    ) {
+      const scope = project(path)
+      if (!proxies.has(scope)) proxies.set(scope, new ProxyIndex())
+      proxies.get(scope)!.add(path, text)
+    }
     const parts = path.split('/'),
       name = parts.pop()!,
       top = parts[0]
     const role = roleOf(top || '')
     const key = config.some((c) => c.path === input.path) ? undefined : configService(input)
-    const mapping = dirs.find(([dir]) => path.startsWith(dir + '/'))
+    const mapping = dirs.find(
+      ([dir, item]) => path.startsWith(dir + '/') && project(path) === dirname(item.file!),
+    )
     let parent = root,
       prefix = ''
     if (mapping) {
       parent = mapping[1]
       prefix = mapping[0]
       parts.splice(0, prefix.split('/').length)
-    } else if (top && (role !== 'normal' || services.has(top.toLowerCase())) && !input.external) {
+    } else if (
+      top &&
+      !project(path) &&
+      (role !== 'normal' || services.has(top.toLowerCase())) &&
+      !input.external
+    ) {
       parent = services.get(top.toLowerCase()) || service(top, role)
       prefix = parts.shift()!
     } else if (
@@ -328,12 +282,13 @@ export function buildModel(request: BuildRequest): Model {
     ) {
       const r = roleOf(key)
       parent =
-        services.get(key) ||
+        services.get(serviceKey(project(path), key)) ||
         service(
           key,
           r === 'normal' ? 'config' : r,
           portFrom(input),
           name.endsWith('.service') ? 'systemd unit' : 'Service configuration',
+          project(path),
         )
       parts.splice(0)
     }
@@ -443,7 +398,7 @@ export function buildModel(request: BuildRequest): Model {
   const sources: Sources = new Map()
   for (const [path, facts] of analysis)
     sources.set(path, new SourceFile(model, path, facts, symbols.get(path)!))
-  const apps = new Applications(sources)
+  const apps = new Applications(sources, projects)
   const seen = new Set<string>()
   function link(
     from: Item,
@@ -454,9 +409,10 @@ export function buildModel(request: BuildRequest): Model {
     line: number,
     note?: string,
     supporting?: Proof[],
+    condition?: string,
   ) {
     if (!to || from.id === to.id) return
-    const id = [from.id, to.id, kind, label, path, line].join('\t')
+    const id = [from.id, to.id, kind, label, path, line, condition].join('\t')
     if (seen.has(id)) return
     seen.add(id)
     links.push({
@@ -467,6 +423,7 @@ export function buildModel(request: BuildRequest): Model {
       evidence: { file: path, line },
       note,
       supporting,
+      condition,
     })
   }
   for (const c of config) {
@@ -474,17 +431,29 @@ export function buildModel(request: BuildRequest): Model {
     for (const dep of c.dependencies)
       link(
         node,
-        services.get(dep.toLowerCase()),
+        services.get(serviceKey(dirname(c.path), dep.name)),
         'configured',
         'depends_on',
         c.path,
-        c.line,
+        dep.line,
         'Compose dependency',
+        dep.line === c.line ? undefined : [{ file: c.path, line: c.line, label: 'Dependent service' }],
       )
   }
+  // Opening a Python package directly removes its folder name from the
+  // selected paths. Only restore an absolute import of that exact package.
+  const rootPackage =
+    files.has('__init__.py') &&
+    /^[A-Za-z_]\w*$/.test(title) &&
+    !files.has(title + '/__init__.py') &&
+    !files.has(title + '.py')
+      ? title
+      : undefined
   function resolve(base: string, python: boolean) {
     const names = python
-      ? [base, base + '.py', base + '/__init__.py']
+      ? base
+        ? [base, base + '.py', base + '/__init__.py']
+        : ['__init__.py']
       : [
           base,
           ...['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'vue', 'svelte', 'json', 'mts', 'cts'].flatMap(
@@ -495,26 +464,30 @@ export function buildModel(request: BuildRequest): Model {
       names.push(base.slice(0, -3) + '.ts', base.slice(0, -3) + '.tsx')
     return names.find((k) => files.has(k))
   }
+  const common = commonModules(sources, (path, spec) =>
+    resolve(absoluteImport(path, spec, false), false),
+  )
   const findSymbol = (path: string, name: string) => {
     const matches = symbols.get(path)?.filter((s) => s.name === name)
     return matches?.length === 1 ? matches[0] : undefined
   }
-  const serviceFor = (key: string, port: string) => {
-    const known = services.get(key.toLowerCase())
+  const inScope = (path: string) =>
+    [...services.values()].filter((s) => (s.file ? project(s.file) : '') === project(path))
+  const serviceFor = (key: string, port: string, path: string) => {
+    const known = services.get(serviceKey(project(path), key))
     if (known) return known
     if (!port || !['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(key)) return
-    const matches = [...services.values()].filter((s) => s.port === port)
+    const matches = inScope(path).filter((s) => s.port === port)
     if (matches.length === 1) return matches[0]
   }
-  const serviceByRole = (role: Role) => {
-    const matches = [...services.values()].filter((s) => s.role === role)
+  const serviceByRole = (role: Role, path: string) => {
+    const matches = inScope(path).filter((s) => s.role === role)
     return matches.length === 1 ? matches[0] : undefined
   }
   for (const [path, facts] of analysis) {
     const file = items.get(fileID(path))!,
       python = file.lang === 'Python'
     const top = ancestors(model, file.id)[1]
-    const syms = symbols.get(path) || []
     const source = sources.get(path)!
     const owner = (line: number) => source.owner(line)
     if (file.lang === 'systemd') {
@@ -527,7 +500,7 @@ export function buildModel(request: BuildRequest): Model {
         if (m)
           for (const unit of m[2].trim().split(/\s+/)) {
             const name = unit.replace(/\.service$/, '').toLowerCase()
-            const other = services.get(name)
+            const other = services.get(serviceKey(project(path), name))
             if (other && other !== top)
               link(file, other, 'configured', m[1], path, i + 1, 'systemd unit relationship')
           }
@@ -597,6 +570,13 @@ export function buildModel(request: BuildRequest): Model {
           : alias
             ? localRoots.flatMap((r) => [r + base, r + base.slice(4)])
             : [base]
+      if (
+        python &&
+        !local &&
+        rootPackage &&
+        (base === rootPackage || base.startsWith(rootPackage + '/'))
+      )
+        bases.push(base.slice(rootPackage.length + 1))
       const locate = (extra = '') => {
         for (const b of bases) {
           const found = resolve(b + (extra && b ? '/' : '') + extra, python)
@@ -606,14 +586,18 @@ export function buildModel(request: BuildRequest): Model {
       const target = locate()
       if (target) link(file, items.get(fileID(target)), 'imports', 'imports', path, imp.line)
       for (const b of imp.bindings) {
+        if (imp.reexport) {
+          if (target) source.reexports.set(b.local, { target, name: b.name, line: imp.line })
+          continue
+        }
         const child = python && b.name !== '*' ? locate(b.name) : undefined
         if (child) {
           link(file, items.get(fileID(child)), 'imports', 'imports', path, imp.line)
           bindings.set(b.local, { target: child, name: '*', line: imp.line })
-        } else if (target) bindings.set(b.local, { target, name: b.name, line: imp.line })
+        } else if (target)
+          bindings.set(b.local, { target, name: b.name, line: imp.line, common: imp.common })
       }
     }
-    http.addFile(path, facts, syms, file, bindings, findSymbol)
     for (const trig of facts.triggers) {
       const bound = bindings.get(trig.handler)
       const target = bound ? findSymbol(bound.target, bound.name) : source.local(trig.handler, trig.line)
@@ -632,6 +616,45 @@ export function buildModel(request: BuildRequest): Model {
       for (const ref of facts.calls) {
         const [first, method] = ref.name.split('.'),
           bound = bindings.get(first)
+        const member =
+          method && bound && bound.name !== '*' && sources.get(bound.target)?.facts.objectMethods
+            ? sources.get(bound.target)?.symbol(bound.name + '.' + method)
+            : undefined
+        if (
+          (bound?.common || member) &&
+          source
+            .all('CallExpression')
+            .some(
+              (n) =>
+                source.line(n) === ref.line &&
+                source.read(n.firstChild) === ref.name &&
+                shadowed(source, n, first),
+            )
+        )
+          continue
+        if (member && bound) {
+          link(owner(ref.line), member, 'calls', 'calls', path, ref.line, undefined, [
+            source.proof(bound.line, 'Object import'),
+          ])
+          continue
+        }
+        if (bound?.common) {
+          if (ref.name.split('.').length > 2 || (method && bound.name !== 'default')) continue
+          const matches = common(bound.target, method || bound.name)
+          for (const match of matches)
+            link(
+              owner(ref.line),
+              match.item,
+              'calls',
+              'calls',
+              path,
+              ref.line,
+              match.condition ? 'Conditional module · ' + match.condition : undefined,
+              [source.proof(bound.line, 'CommonJS import'), ...match.refs],
+              match.condition,
+            )
+          continue
+        }
         const target = bound?.target || path
         if (method && !bound && !['this', 'self'].includes(first)) continue
         const local = method || (!bound || bound.name === 'default' ? first : bound.name)
@@ -660,8 +683,8 @@ export function buildModel(request: BuildRequest): Model {
       if (role === 'postgres' || e.kind === 'mysql')
         addresses.push({ owner: owner(e.line).id, file: path, line: e.line })
       const service =
-        serviceFor(e.host, e.port) ||
-        (role && ['127.0.0.1', 'localhost'].includes(e.host) ? serviceByRole(role) : undefined)
+        serviceFor(e.host, e.port, path) ||
+        (role && ['127.0.0.1', 'localhost'].includes(e.host) ? serviceByRole(role, path) : undefined)
       if (!service || service === top || (role && e.port && service.port && service.port !== e.port))
         continue
       const target =
@@ -705,22 +728,50 @@ export function buildModel(request: BuildRequest): Model {
       }
     }
   }
+  for (const f of sources.values()) {
+    resolveRouterPrefixes(sources, f)
+    http.addFile(f.path, f.facts, f.symbols, f.file, f.bindings, findSymbol, common)
+  }
+  templateEvents(sources, events, link)
+  for (const client of generatedClients(sources)) {
+    http.clients.push(client)
+    for (const call of client.via || []) {
+      const site = call.evidence!
+      link(
+        items.get(call.from)!,
+        items.get(call.to),
+        'calls',
+        'calls',
+        site.file,
+        site.line,
+        undefined,
+        call.supporting,
+      )
+    }
+  }
   const wiring = wirePython(sources, apps, http)
+  wireFlask(sources, apps, http, wiring.entries)
   const python = pythonCalls(sources, wiring.mounts)
-  for (const { from, target, file, node, refs } of python.edges)
+  for (const { from, target, file, node, refs, injected } of python.edges)
     link(
       from,
       target,
       'calls',
-      'calls',
+      injected ? 'injected' : 'calls',
       file.path,
       file.line(node),
       undefined,
       refs.length ? refs : undefined,
     )
-  const embedded = collectSchemas(sources, wiring.schemas)
+  catalogLinks(sources, link)
+  goLinks(sources, link)
+  const rust = rustLinks(sources, link)
+  const java = javaLinks(sources, apps, link)
+  const drizzle = drizzleMappings(sources)
+  const embedded = collectSchemas(sources, wiring.schemas).concat(drizzle.schemas, java.schemas, rust)
   const schemaItems = new Map<Schema, Item>()
   const sourceRefs = new Map<string, Proof[]>()
+  const sourceSchema = new Map<Item, Schema>()
   for (const schema of embedded) {
     const { file: f, def: d } = schema
     const base = symbolID(f.path, d.name)
@@ -741,20 +792,40 @@ export function buildModel(request: BuildRequest): Model {
     })
     schemaItems.set(schema, item)
     sourceRefs.set(id, schema.refs)
+    sourceSchema.set(item, schema)
     for (const key of new Set([d.name, d.qualified || d.name])) {
       const name = key.toLowerCase()
       if (!tables.has(name)) tables.set(name, [])
       tables.get(name)!.push(item)
     }
   }
-  function database(f: SourceFile, query: Query['query'], mapped?: Schema, refs: Proof[] = []) {
+  function database(
+    f: SourceFile,
+    query: Query['query'],
+    mapped?: Schema,
+    refs: Proof[] = [],
+    gap?: string,
+  ) {
     const from = f.owner(query.executeLine)
     const candidates = mapped
       ? [schemaItems.get(mapped)!]
       : apps
           .local(f.path, tables.get(query.name.toLowerCase()) || [], (s) => s.file!)
           .filter((s) => testFile(f.path) || !testFile(s.file!))
-    const target = candidates.length === 1 ? candidates[0] : undefined
+    const sameConnection =
+      candidates.length > 1
+        ? localConnection(
+            f,
+            query,
+            candidates.flatMap((c) => sourceSchema.get(c) || []),
+          )
+        : undefined
+    const target = sameConnection
+      ? schemaItems.get(sameConnection.table)
+      : candidates.length === 1
+        ? candidates[0]
+        : undefined
+    if (sameConnection) refs = [...refs, sameConnection.ref]
     const dep = python.dependencies.get(from.id)?.get(query.executor.split('.')[0]) || []
     queries.push({
       owner: from,
@@ -762,7 +833,8 @@ export function buildModel(request: BuildRequest): Model {
       query,
       target,
       candidates,
-      orm: !!mapped,
+      orm: mapped ? mapped.mapper || 'SQLAlchemy' : undefined,
+      gap,
       refs: [...refs, ...dep],
       schemaRefs: target ? sourceRefs.get(target.id) : undefined,
     })
@@ -773,7 +845,7 @@ export function buildModel(request: BuildRequest): Model {
       'SQL',
       f.path,
       query.line,
-      mapped ? 'Mapped SQLAlchemy model' : 'Table name matched in SQL',
+      mapped ? 'Mapped ' + (mapped.mapper || 'SQLAlchemy') + ' model' : 'Table name matched in SQL',
       [
         ...(query.line !== query.executeLine ? [f.proof(query.executeLine, 'Database call')] : []),
         ...refs,
@@ -781,8 +853,10 @@ export function buildModel(request: BuildRequest): Model {
       ],
     )
   }
-  for (const f of sources.values()) for (const query of f.facts.sql) database(f, query)
-  for (const q of mappedQueries(sources, embedded)) database(q.file, q.query, q.table, q.refs)
+  for (const f of sources.values())
+    for (const query of f.facts.sql) database(f, query, undefined, query.refs)
+  for (const q of mappedQueries(sources, embedded).concat(drizzle.queries, java.queries))
+    database(q.file, q.query, q.table, q.refs, q.gap)
   model.journeys = inferJourneys(
     model,
     http,

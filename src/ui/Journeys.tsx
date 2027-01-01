@@ -59,13 +59,13 @@ const kinds = {
   mount: ['Router mount', Route, 'Mount'],
   handler: ['Route handler', Server, 'Route'],
   call: ['Function call', Workflow, 'Call'],
-  sql: ['SQL statement', Database, 'SQL'],
+  sql: ['Database operation', Database, 'SQL'],
   table: ['Database schema', Table2, 'SQL'],
   store: ['Data store', Database, 'Data'],
   response: ['Response', CodeXml, 'Return'],
 } as const
 
-// A SQL statement lives in application code but represents the database hop.
+// A SQL or ORM operation lives in application code but represents the database hop.
 function hopStyle(hop: Hop, model: Model) {
   const role =
     hop.kind === 'sql' || hop.kind === 'table'
