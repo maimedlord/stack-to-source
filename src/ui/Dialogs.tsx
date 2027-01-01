@@ -539,15 +539,18 @@ export function Help({ close, model }: Close & { model: Model }) {
           ready. The same controls work in feature paths.
         </p>
         <p>
-          The <b>Straight</b> camera keeps each step centered while zooming. Choose <b>Curved</b> for the
-          original motion. <b>Zoom speed</b> sets the travel time and <b>Read time</b> sets how long
-          playback waits after each arrival. Tap the compact step title for all three settings.
+          The <b>Straight</b> camera keeps each step centered while zooming. Choose <b>Curved</b> to pan
+          during the zoom. <b>Zoom speed</b> sets the time per level and <b>Read time</b> sets how long
+          playback waits after arrival.
         </p>
         <p>
-          Open <b>Settings → Journey timing</b> to preview a move. Increase <b>Hold per file</b> to see
-          each file among its neighbors. Edits save automatically as <b>Custom</b> in this browser.
-          <b> Restore defaults</b> clears those edits and returns to 3.5 seconds per full move plus 2
-          seconds to read the code.
+          Open <b>Settings → Journey timing</b> to preview different depths and adjust zooming in and out
+          separately. One level doubles or halves magnification. Increase <b>Hold per file</b> for more
+          time to spot each file among its neighbors.
+        </p>
+        <p>
+          Edits save automatically as <b>Custom</b> in this browser. Choose <b>Restore defaults</b> to
+          clear those edits and return to 0.8 seconds per level each way and 2 seconds to read the code.
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.

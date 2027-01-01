@@ -136,7 +136,7 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
             ? a.to
             : frame.from === frame.to
               ? frame.from
-              : interpolate(frame.from, frame.to, frame.amount, dimensions.current, !!frame.fly),
+              : interpolate(frame.from, frame.to, frame.amount, dimensions.current, false),
         )
       } else {
         const f = a.mode === 'zoom' ? 1 - (1 - t) ** 3 : smooth(t)

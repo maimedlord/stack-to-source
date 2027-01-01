@@ -43,6 +43,7 @@ export type MapApi = {
 type StageProps = {
   scene: Scene
   guideOptions: GuideOptions
+  moving: boolean
   ref: Ref<MapApi>
   selected?: string
   activePath?: Pathway
@@ -224,6 +225,7 @@ export function Stage(props: StageProps) {
       className={'stage' + (camera.dragging ? ' dragging' : '')}
       ref={elem}
       aria-label="Interactive system map"
+      aria-busy={props.moving && !props.guideOptions.paused}
       tabIndex={0}
       onPointerDown={camera.down}
       onPointerMove={camera.move}

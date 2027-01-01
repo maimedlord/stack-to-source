@@ -1,12 +1,13 @@
 import { useState } from 'react'
-import { RotateCcw, Settings, X } from 'lucide-react'
-import { moveTime, seconds, timingControls, timingKeys, type JourneyTiming } from '../map/timing'
+import { RotateCcw, Settings, X, ChevronDown } from 'lucide-react'
+import { seconds, timingControls, timingKeys, type JourneyTiming } from '../map/timing'
 import { useTimingPreferences } from './ZoomSpeed'
 import { TimingPreview } from './TimingPreview'
 
 function TimingControl({ part }: { part: keyof JourneyTiming }) {
   const { timing, adjust } = useTimingPreferences()
   const { name, min, max, step } = timingControls[part]
+  const perLevel = part === 'zoomOut' || part === 'zoomIn'
   const value = timing[part] / 1000
   const [draft, setDraft] = useState<string>()
   const attrs = { min: min / 1000, max: max / 1000, step: step / 1000 }
@@ -20,7 +21,7 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
             type="number"
             inputMode="decimal"
             {...attrs}
-            aria-label={name + ' seconds'}
+            aria-label={name + (perLevel ? ' seconds per level' : ' seconds')}
             value={draft ?? String(value)}
             onChange={(e) => {
               setDraft(e.currentTarget.value)
@@ -39,7 +40,7 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
               setDraft(undefined)
             }}
           />
-          <span aria-hidden="true">s</span>
+          <span aria-hidden="true">{perLevel ? 's/level' : 's'}</span>
         </div>
       </div>
       <input
@@ -47,7 +48,7 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
         type="range"
         {...attrs}
         value={value}
-        aria-valuetext={seconds(timing[part])}
+        aria-valuetext={seconds(timing[part]) + (perLevel ? ' per level' : '')}
         style={{ backgroundSize: (100 * (timing[part] - min)) / (max - min) + '% 3px' }}
         onChange={(e) => adjust(part, Math.round(e.currentTarget.valueAsNumber * 1000))}
       />
@@ -58,7 +59,8 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
 export function JourneySettings({ close }: { close: () => void }) {
   const { prefs, options, choose, timing, restore, reduced, available } = useTimingPreferences()
   const [restored, setRestored] = useState(false)
-  const choices = prefs.custom ? options : [...options, { id: 'custom', name: 'Custom', duration: '' }]
+  const [levels, setLevels] = useState(1)
+  const choices = prefs.custom ? options : [...options, { id: 'custom', name: 'Custom', rate: '' }]
   return (
     <>
       <div className="dialog-title">
@@ -74,20 +76,37 @@ export function JourneySettings({ close }: { close: () => void }) {
       </div>
       <div className="timing-content" onChange={() => setRestored(false)}>
         <div className="timing-heading">
+          <label className="timing-depth">
+            Preview
+            <span>
+              <select
+                aria-label="Preview depth"
+                value={levels}
+                onChange={(e) => setLevels(Number(e.currentTarget.value))}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? 'level' : 'levels'} each way
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={13} aria-hidden="true" />
+            </span>
+          </label>
           <div className="timing-totals">
-            <b>{seconds(moveTime(timing))}</b> move <span>·</span> <b>{seconds(timing.read)}</b> reading
+            <b>{seconds(timing.zoomOut * levels)}</b> out <span>·</span>{' '}
+            <b>{seconds(timing.zoomIn * levels)}</b> in
           </div>
-          <small>Sample journey</small>
         </div>
-        <TimingPreview timing={timing} reduced={reduced} />
+        <TimingPreview key={levels} timing={timing} reduced={reduced} levels={levels} />
         <div className="timing-presets" role="group" aria-label="Timing preset">
-          {choices.map(({ id, name, duration }) => (
+          {choices.map(({ id, name, rate }) => (
             <button
               key={id}
               type="button"
               disabled={id === 'custom' && !prefs.custom}
               aria-pressed={prefs.pace === id}
-              title={duration ? name + ' · ' + duration : 'Adjust a timing to save a custom preset'}
+              title={rate ? name + ' · ' + rate : 'Adjust a timing to save a custom preset'}
               onClick={() => {
                 choose(id, true)
                 setRestored(false)
@@ -103,7 +122,7 @@ export function JourneySettings({ close }: { close: () => void }) {
           ))}
         </div>
         <p className="timing-note">
-          Hold applies to both files. Pan time is split around the connection. Reading starts on arrival.
+          One level doubles or halves magnification. Choose a longer time for a slower zoom.
         </p>
         {reduced && (
           <p className="timing-note reduced">
@@ -117,6 +136,7 @@ export function JourneySettings({ close }: { close: () => void }) {
           className="text-btn"
           onClick={() => {
             restore()
+            setLevels(1)
             setRestored(true)
           }}
         >

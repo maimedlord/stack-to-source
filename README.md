@@ -69,14 +69,14 @@ For manual control, choose **Start journey**, use **[** and **]** or select any 
 
 ### Adjust journey timing
 
-Open the **Settings** gear in the top bar or choose **Zoom speed → Customize timings…**. Under **Journey timing**, select **Play preview** to try the move from `checkout.py` to `inventory.py` without losing your place. Opening Settings pauses autoplay. Choose **Done**, then **Resume** when you're ready.
+The default is **0.8 seconds per zoom level** in both directions. One level doubles or halves magnification. Zooming out from 32× to 1× takes five levels, or 4 seconds. Zooming back in from 1× to 4× takes two levels, or 1.6 seconds. The camera also accounts for fractions of a level.
 
-A full move on **Default** takes **3.5 seconds**. The camera spends 0.8 seconds zooming out and 0.8 seconds zooming in. It holds each highlighted file among its neighbors for 0.4 seconds. The 0.5-second pan is split around a 0.6-second connection highlight. During playback, **Read code** adds **2 seconds** after arrival. Short moves within a file skip the two holds.
+Open the **Settings** gear or choose **Zoom speed → Customize timings…**. Under **Journey timing**, adjust **Zoom out** and **Zoom in** independently. Larger values make the camera move more slowly. Choose a depth from one to eight levels each way and select **Play preview**. This example leaves your map in place. If you were playing a journey, choose **Done**, then **Resume**.
 
-- Drag a slider or type a time in seconds. For more time to spot a file, increase **Hold per file**. For more time on a line, increase **Read code**.
-- Changes save automatically as **Custom** in this browser for this viewer. Try another preset and select **Custom** to return to your timings. **Restore defaults** clears the custom timings and restores the 3.5-second move and 2-second read time. It keeps your camera choice.
-- In the Explorer, **Zoom speed** also offers **Fast** (0.5 seconds), **Normal** (1.5), **Slow** (3) and **Presentation** (5). These presets keep their original timing without file holds. **Instant** and the system's reduced-motion setting skip map animation. **Read time** controls the wait after arrival.
-- **Camera** defaults to **Straight**. The map zooms straight out, pans at a fixed scale, then zooms straight in. Choose **Curved** for the original motion. Camera changes apply to the next move.
+- **Hold per file** highlights each file among its neighbors for 0.4 seconds by default. A 0.5-second pan is split around a 0.6-second connection highlight. Short moves in the same file skip these holds. **Read code** gives you 2 seconds after arrival during playback. These times stay the same at every depth.
+- Edits save automatically as **Custom** in this browser for this viewer. You can switch presets and return to **Custom**. Previously saved zoom times now apply per level. **Restore defaults** clears the saved custom timings and keeps your camera choice.
+- The Explorer's **Zoom speed** menu also offers **Fast** (0.125 seconds per level), **Normal** (0.375), **Slow** (0.75) and **Presentation** (1.25). These presets skip file holds. **Instant** and the system's reduced-motion setting skip map animation. **Read time** adjusts the wait after arrival.
+- **Camera** defaults to **Straight**. The map zooms straight out, pans at a fixed scale, then zooms straight in. Choose **Curved** to start panning during the zoom. Camera changes apply to the next move.
 
 On a phone or with the Explorer closed, use the play button and the gauge icon for playback and zoom speed. Tap the step title to reopen the full controls. On phones, this pauses playback while the list covers the map.
 

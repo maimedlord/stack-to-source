@@ -1,5 +1,5 @@
-// All times are milliseconds. A full move holds once at each file and
-// uses half of the pan time on either side of the connection.
+// Zoom rates are milliseconds per doubling or halving of magnification.
+// The other values are durations in milliseconds, independent of depth.
 export type Travel = {
   zoomOut: number
   hold: number
@@ -17,29 +17,26 @@ export const defaultTiming: JourneyTiming = {
   read: 2000,
 }
 
-function original(duration: number): Travel {
-  return {
-    zoomOut: duration / 4,
-    hold: 0,
-    pan: duration * 0.18,
-    connection: duration * 0.32,
-    zoomIn: duration / 4,
-  }
+function preset(zoom: number, pan: number, connection: number): Travel {
+  return { zoomOut: zoom, hold: 0, pan, connection, zoomIn: zoom }
 }
 export const presets = {
   default: defaultTiming,
-  instant: original(0),
-  fast: original(500),
-  normal: original(1500),
-  slow: original(3000),
-  presentation: original(5000),
+  instant: preset(0, 0, 0),
+  fast: preset(125, 90, 160),
+  normal: preset(375, 270, 480),
+  slow: preset(750, 540, 960),
+  presentation: preset(1250, 900, 1600),
 } satisfies Record<string, Travel>
 export type Preset = keyof typeof presets
 export type Pace = Preset | 'custom'
 
-export function moveTime(t: Travel) {
-  return t.zoomOut + 2 * t.hold + t.pan + t.connection + t.zoomIn
+// Keep fractional levels. Splitting a zoom at a file hold must cost
+// exactly as much zoom time as the same change in a single movement.
+export function zoomTime(t: Travel, from: number, to: number) {
+  return Math.abs(Math.log2(to / from)) * (to > from ? t.zoomIn : t.zoomOut)
 }
+
 export function seconds(ms: number) {
   return ms / 1000 + ' s'
 }
@@ -70,14 +67,19 @@ export function phaseAt<T extends { ms: number }>(phases: readonly T[], elapsed:
   }
 }
 
-export function fullMove(t: Travel) {
-  return [
-    { kind: 'zoomOut', ms: t.zoomOut },
+// The sample goes out and back by the selected number of levels.
+// A real journey can have different distances on either side of a link.
+export function previewMove(t: JourneyTiming, levels: number) {
+  const scale = 2 ** levels
+  const phases = [
+    { kind: 'zoomOut', ms: zoomTime(t, scale, 1) },
     { kind: 'source', ms: t.hold },
     { kind: 'panOut', ms: t.pan / 2 },
     { kind: 'connection', ms: t.connection },
     { kind: 'panIn', ms: t.pan / 2 },
     { kind: 'destination', ms: t.hold },
-    { kind: 'zoomIn', ms: t.zoomIn },
+    { kind: 'zoomIn', ms: zoomTime(t, 1, scale) },
+    { kind: 'read', ms: t.read },
   ] as const
+  return { phases, duration: phases.reduce((sum, phase) => sum + phase.ms, 0) }
 }

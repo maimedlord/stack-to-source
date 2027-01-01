@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, Folder, Pause, Play, RotateCcw } from 'lucide-react'
-import { fullMove, moveTime, phaseAt, type JourneyTiming } from '../map/timing'
+import { previewMove, phaseAt, type JourneyTiming } from '../map/timing'
 import { smooth } from '../map/guided'
 import { clamp } from '../map/layout'
 
@@ -35,12 +35,14 @@ const labels = {
 // It shares the journey clock and never moves the user's actual camera.
 function SampleMap({
   pan,
-  zoom,
+  level,
+  levels,
   connection,
   highlight,
 }: {
   pan: number
-  zoom: number
+  level: number
+  levels: number
   connection?: number
   highlight: boolean
 }) {
@@ -65,7 +67,9 @@ function SampleMap({
   const end = stacked ? distance / 2 - row / 2 - header : distance / 2 - width / 2
   const tag = (start + end) / 2
   const travel = start + (end - start) * (connection ?? 0)
-  const scale = 1 + zoom * 0.85
+  const clip = useId()
+  const scale = 2 ** Math.min(1, level)
+  const zoom = scale - 1
   const pair = smooth(Math.min(pan, 1 - pan) * 2)
   const selected = pan < 0.5 ? 0 : 1
   const offset = (0.5 - pan) * distance
@@ -82,6 +86,11 @@ function SampleMap({
       role="img"
       aria-label="Sample call from checkout.py in routes to inventory.py in services"
     >
+      <defs>
+        <clipPath id={clip}>
+          <rect x={-wide / 2} y={-tall / 2} width={wide} height={tall} rx="6" />
+        </clipPath>
+      </defs>
       <g transform={`translate(${x},${y}) scale(${scale})`}>
         <g opacity={pair} fill="var(--active)">
           <line
@@ -118,7 +127,7 @@ function SampleMap({
           const left = -width / 2
           const top = -row / 2 - item.active * pitch - header
           const folderHeight = header + pitch * item.files.length + 2
-          const codeScale = Math.min(wide / blockW, tall / 138)
+          const codeScale = 2 ** (level - levels)
           return (
             <g
               key={item.folder}
@@ -181,51 +190,106 @@ function SampleMap({
                     {item.files[item.active]}
                   </text>
                 </g>
-                <g opacity={smooth(clamp((zoom - 0.4) / 0.22, 0, 1))} transform={`scale(${codeScale})`}>
-                  <FileCode2 x={-blockW / 2 + 14} y={-56} size={15} color="var(--active)" />
-                  <text x={-blockW / 2 + 38} y="-44" fontSize="12" fill="var(--text)" fontWeight="570">
-                    {item.folder}/{item.files[item.active]}
-                  </text>
-                  <path d={`M${-blockW / 2} -30h${blockW}`} stroke="#2a3745" />
-                  {item.code.map((line, j) => (
-                    <g key={line} transform={`translate(0,${j * 25 - 5})`}>
-                      {item.line === j && (
-                        <rect
-                          x={-blockW / 2 + 1}
-                          y="-16"
-                          width={blockW - 2}
-                          height="24"
-                          fill="#173933"
-                        />
-                      )}
-                      <text
-                        x={-blockW / 2 + 20}
-                        fontSize={blockW < 250 ? 12 : 13}
-                        xmlSpace="preserve"
-                        fill={item.line === j ? 'var(--active)' : j === 0 ? '#d3b6ff' : 'var(--sub)'}
-                      >
-                        {line}
-                      </text>
-                    </g>
-                  ))}
+                <g clipPath={`url(#${clip})`} opacity={smooth(clamp((zoom - 0.4) / 0.22, 0, 1))}>
+                  {levels > 1 && <CodeContext level={level} levels={levels} width={blockW} />}
+                  <g transform={`scale(${codeScale})`}>
+                    <rect x={-blockW / 2} y="-69" width={blockW} height="138" fill="#0e141d" />
+                    <FileCode2 x={-blockW / 2 + 14} y={-56} size={15} color="var(--active)" />
+                    <text x={-blockW / 2 + 38} y="-44" fontSize="12" fill="var(--text)" fontWeight="570">
+                      {item.folder}/{item.files[item.active]}
+                    </text>
+                    <path d={`M${-blockW / 2} -30h${blockW}`} stroke="#2a3745" />
+                    {item.code.map((line, j) => (
+                      <g key={line} transform={`translate(0,${j * 25 - 5})`}>
+                        {item.line === j && (
+                          <rect
+                            x={-blockW / 2 + 1}
+                            y="-16"
+                            width={blockW - 2}
+                            height="24"
+                            fill="#173933"
+                          />
+                        )}
+                        <text
+                          x={-blockW / 2 + 20}
+                          fontSize={blockW < 250 ? 12 : 13}
+                          xmlSpace="preserve"
+                          fill={item.line === j ? 'var(--active)' : j === 0 ? '#d3b6ff' : 'var(--sub)'}
+                        >
+                          {line}
+                        </text>
+                      </g>
+                    ))}
+                  </g>
                 </g>
               </g>
             </g>
           )
         })}
       </g>
+      {level > 0 && (
+        <text x={w - 10} y="17" fill="var(--sub)" textAnchor="end" fontSize="11" aria-hidden="true">
+          {Number((2 ** level).toFixed(1))}×
+        </text>
+      )}
     </svg>
   )
 }
 
-export function TimingPreview({ timing, reduced }: { timing: JourneyTiming; reduced: boolean }) {
+// Double the apparent size of the selected block at each level. The
+// surrounding lines give the eye a reference during a multi-level zoom.
+function CodeContext({ level, levels, width }: { level: number; levels: number; width: number }) {
+  return Array.from({ length: levels - 1 }, (_, i) => {
+    const scale = 2 ** (level - i - 1)
+    if (scale > 2 || scale < 0.04) return null
+    return (
+      <g key={i} transform={`scale(${scale})`}>
+        <rect x={-width / 2} y="-69" width={width} height="138" fill="#101824" />
+        <rect
+          x={-width / 4 - 2}
+          y="-36.5"
+          width={width / 2 + 4}
+          height="73"
+          fill="#193933"
+          stroke="#5cd7b6"
+          rx="3"
+        />
+        {[-57, -45, 45, 57].map((y, j) => (
+          <g key={y} transform={`translate(${-width * (j % 2 ? 0.34 : 0.41)},${y})`}>
+            <rect width={width * 0.11} height="5" rx="2" fill={j % 2 ? '#6797c9' : '#b197da'} />
+            <rect
+              x={width * 0.13}
+              width={width * (0.19 + 0.035 * ((i + j) % 4))}
+              height="5"
+              rx="2"
+              fill="#596b81"
+            />
+            <rect x={width * 0.47} width={width * 0.12} height="5" rx="2" fill="#688e7c" />
+          </g>
+        ))}
+        <path
+          d={`M${-width * 0.33} -28v56h${width * 0.05}`}
+          fill="none"
+          stroke="#3e5369"
+          strokeWidth="2"
+        />
+      </g>
+    )
+  })
+}
+
+export function TimingPreview({
+  timing,
+  reduced,
+  levels,
+}: {
+  timing: JourneyTiming
+  reduced: boolean
+  levels: number
+}) {
   const [running, setRunning] = useState(false)
   const [elapsed, setElapsed] = useState(0)
-  const phases = useMemo(
-    () => [...fullMove(timing), { kind: 'read' as const, ms: timing.read }],
-    [timing],
-  )
-  const duration = moveTime(timing) + timing.read
+  const { phases, duration } = useMemo(() => previewMove(timing, levels), [timing, levels])
   const previous = useRef(phases)
   useLayoutEffect(() => {
     const old = previous.current
@@ -270,8 +334,9 @@ export function TimingPreview({ timing, reduced }: { timing: JourneyTiming; redu
   const idle = !elapsed && !running
   const key = idle ? 'zoomOut' : (current?.phase.kind ?? 'read')
   const progress = idle ? 0 : (current?.progress ?? 1)
-  const u = reduced ? Number(progress >= 0.5) : smooth(progress)
-  const zoom = key === 'zoomOut' ? 1 - u : key === 'zoomIn' ? u : key === 'read' ? 1 : 0
+  const isZoom = key === 'zoomOut' || key === 'zoomIn'
+  const u = reduced ? Number(progress >= 0.5) : isZoom ? progress : smooth(progress)
+  const level = levels * (key === 'zoomOut' ? 1 - u : key === 'zoomIn' ? u : key === 'read' ? 1 : 0)
   const pan =
     key === 'zoomOut' || key === 'source'
       ? 0
@@ -287,7 +352,8 @@ export function TimingPreview({ timing, reduced }: { timing: JourneyTiming; redu
     <div className="timing-preview">
       <SampleMap
         pan={pan}
-        zoom={zoom}
+        level={level}
+        levels={levels}
         connection={key === 'connection' ? u : undefined}
         highlight={timing.hold > 0}
       />

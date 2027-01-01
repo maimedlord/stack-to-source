@@ -11,9 +11,9 @@ Where does the stock count change when a customer clicks **Place order**? Follow
 3. Switch to **Presentation** and press **]** again. Watch the map pull back, highlight **Web client → Nginx**, then zoom in on [the forwarding rule](../examples/marketplace/nginx/nginx.conf#L12). The video shows this connection at [00:55](https://youtu.be/R45szPvSXZM?t=55).
 4. Select **SQL statement** (step 8) and press **]**. At [02:20](https://youtu.be/R45szPvSXZM?t=140), the map highlights the connection between the API and PostgreSQL before zooming in on the [products table](../examples/marketplace/postgres/schema.sql#L1-L6).
 
-![The HTTP connection from the web client to Nginx highlighted during a five-second Presentation move](checkout-http.png)
+![The HTTP connection from the web client to Nginx highlighted in the recorded walkthrough](checkout-http.png)
 
-Full moves take up to three seconds on **Slow** and five seconds on **Presentation**. Nearby lines take less time. The browser remembers the setting. If your system requests reduced motion, the map goes straight to each destination.
+The video shows an earlier version with fixed travel times. The current app allows **0.8 seconds per level** by default. Each level doubles or halves magnification. Deeper moves take longer, so the timing may differ from the recording. Open [**Settings → Journey timing**](../README.md#adjust-journey-timing) to preview a move and adjust each direction separately. If your system requests reduced motion, the map goes straight to each destination.
 
 ## Follow along
 

@@ -7,7 +7,7 @@ import { eligible } from '../src/analysis/filter'
 import { at, bounds, createScene, focus, home, middle, sheet, transform, world } from '../src/map/layout'
 import { interpolate } from '../src/map/useCamera'
 import { guidedFrame, timeMove, planMove, retime } from '../src/map/guided'
-import { defaultTiming, presets, moveTime, phaseAt } from '../src/map/timing'
+import { defaultTiming, presets, phaseAt } from '../src/map/timing'
 import { fileID, symbolID, serviceID } from '../src/model'
 const root = 'examples/marketplace/'
 const inputs = readdirSync(root, { recursive: true, withFileTypes: true })
@@ -40,6 +40,68 @@ test('sample links requests, calls, configuration and SQL back to real source', 
     )
   }
 })
+function closeTo(actual: number, expected: number) {
+  assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} differs from ${expected}`)
+}
+
+test('a centered zoom spends the configured time on every level, even without a link', () => {
+  const scene = createScene(demo)
+  const size = { w: 1000, h: 700 }
+  const mid = { x: 500, y: 350 }
+  const far = home(scene, size)
+  for (const motion of ['straight', 'curved'] as const) {
+    for (const count of [0.5, 1, 2, 3, 5, 8, 20]) {
+      const near = at(far, mid, far.z * 2 ** count)
+      for (const [from, to, rate] of [
+        [far, near, 450],
+        [near, far, 1100],
+      ] as const) {
+        const plan = planMove(scene, size, from, to, undefined, motion)
+        const track = timeMove(plan, { ...defaultTiming, zoomIn: 450, zoomOut: 1100 })
+        closeTo(track.duration, rate * count)
+        assert.equal(track.segments.length, 1)
+        for (let step = 0; step < count; step += 0.25) {
+          const frame = guidedFrame(track, rate * step)
+          const view = interpolate(frame.from, frame.to, frame.amount, size, false)
+          closeTo(Math.abs(Math.log2(view.z / from.z)), step)
+          closeTo(world(view, mid).x, world(from, mid).x)
+          closeTo(world(view, mid).y, world(from, mid).y)
+        }
+        assert.deepEqual(guidedFrame(track, track.duration).to, to)
+      }
+    }
+  }
+})
+
+test('changing presets during a deep zoom preserves scale when file holds split or merge the motion', () => {
+  const scene = createScene(demo)
+  const size = { w: 1008, h: 650 }
+  const from = symbolID('web/pages/Cart.tsx', 'checkout')
+  const to = fileID('nginx/nginx.conf')
+  const plan = planMove(scene, size, focus(scene, from, size, 8), focus(scene, to, size, 12), {
+    from,
+    to,
+    label: 'HTTP',
+  })
+  const split = timeMove(plan, defaultTiming)
+  const merged = timeMove(plan, presets.normal)
+  function scale(track: typeof split, ms: number) {
+    const f = guidedFrame(track, ms)
+    return interpolate(f.from, f.to, f.amount, size, false).z
+  }
+  for (const [a, b] of [
+    [split, merged],
+    [merged, split],
+  ]) {
+    for (let elapsed = 0; elapsed < a.duration; elapsed += 47) {
+      const current = phaseAt(a.segments, elapsed)!.phase
+      if (current.from.z === current.to.z && !current.file) continue
+      const adjusted = retime(a, b, elapsed)
+      closeTo(scale(a, elapsed), scale(b, adjusted))
+    }
+  }
+})
+
 test('guided moves hold both services in frame, then return to the exact target', () => {
   const from = symbolID('web/pages/Cart.tsx', 'checkout')
   const to = fileID('nginx/nginx.conf')
@@ -64,15 +126,17 @@ test('guided moves hold both services in frame, then return to the exact target'
     }
     const track = timeMove(plan, presets.normal)
     assert.deepEqual(guidedFrame(track, 0).from, a)
-    for (const t of [0.35, 0.5, 0.65]) {
-      const frame = guidedFrame(track, t * track.duration)
+    const out = Math.log2(a.z / view.z) * 375
+    const into = Math.log2(b.z / view.z) * 375
+    for (const t of [0.05, 0.5, 0.95]) {
+      const frame = guidedFrame(track, out + 135 + t * 480)
       assert.equal(frame.cue?.label, 'HTTP')
       assert.deepEqual(frame.from, view)
       assert.deepEqual(frame.to, view)
     }
     assert.deepEqual(guidedFrame(track, track.duration).to, b)
     assert.equal(guidedFrame(track, track.duration).cue, undefined)
-    assert.equal(timeMove(plan, presets.normal).duration, 1500)
+    closeTo(track.duration, out + into + 270 + 480)
   }
 })
 test('straight zooms hold the center and all sideways travel stays at a single scale', () => {
@@ -132,9 +196,16 @@ test('straight zooms hold the center and all sideways travel stays at a single s
     const curved = planMove(scene, size, a, b, link, 'curved')
     assert.equal(curved.straight, false)
     const track = timeMove(curved, presets.normal)
-    assert.deepEqual(guidedFrame(track, track.duration * 0.1).to, curved.context!.view)
-    assert.equal(guidedFrame(track, track.duration * 0.5).cue?.label, 'HTTP')
-    assert.deepEqual(guidedFrame(track, track.duration * 0.9).from, curved.context!.view)
+    const z = curved.scale
+    const out = Math.log2(a.z / z) * 375
+    const into = Math.log2(b.z / z) * 375
+    closeTo(track.duration, out + into + 270 + 480)
+    const point = guidedFrame(track, out / 2)
+    const center = world(interpolate(point.from, point.to, point.amount, size, false), mid)
+    const initial = world(a, mid)
+    assert.ok(Math.hypot(initial.x - center.x, initial.y - center.y) > 1e-6)
+    assert.equal(guidedFrame(track, out + 135 + 240).cue?.label, 'HTTP')
+    assert.equal(guidedFrame(track, track.duration).to, b)
   }
 })
 test('default and custom durations hold the real files without losing the selected line', () => {
@@ -147,7 +218,10 @@ test('default and custom durations hold the real files without losing the select
   const b = focus(scene, to, size, 1)
   const plan = planMove(scene, size, a, b, link)
   const normal = timeMove(plan, defaultTiming)
-  assert.equal(normal.duration, 3500)
+  const low = Math.min(plan.scale, plan.source!.view.z, plan.destination!.view.z)
+  const out = Math.log2(a.z / low) * 800
+  const into = Math.log2(b.z / low) * 800
+  closeTo(normal.duration, out + into + 2 * 400 + 500 + 600)
   assert.equal(defaultTiming.read, 2000)
   const holds = normal.segments.filter((s) => s.file)
   assert.deepEqual(
@@ -171,18 +245,23 @@ test('default and custom durations hold the real files without losing the select
   }
   const cue = normal.segments.find((s) => s.edge)
   assert.equal(cue?.ms, 600)
-  assert.equal(guidedFrame(normal, 1750).cue?.progress, 0.5)
-  assert.equal(guidedFrame(normal, 3500).to, b)
+  const middle = out + 400 + 250 + 300
+  closeTo(guidedFrame(normal, middle).cue!.progress, 0.5)
+  assert.equal(guidedFrame(normal, normal.duration).to, b)
   const t = { zoomOut: 1200, hold: 650, pan: 840, connection: 400, zoomIn: 550, read: 3000 }
   for (const motion of ['straight', 'curved'] as const) {
     const next = timeMove(planMove(scene, size, b, a, link, motion, to, from), t)
-    assert.equal(next.duration, moveTime(t))
+    const low = next.segments.find((s) => s.edge)!.from.z
+    closeTo(
+      next.duration,
+      Math.log2(b.z / low) * 1200 + Math.log2(a.z / low) * 550 + 2 * 650 + 840 + 400,
+    )
     assert.deepEqual(
       next.segments.filter((s) => s.file).map((s) => s.file),
       holds.map((s) => s.file).reverse(),
     )
-    const midway = retime(normal, next, 1750)
-    assert.equal(guidedFrame(next, midway).cue?.progress, 0.5)
+    const midway = retime(normal, next, middle)
+    closeTo(guidedFrame(next, midway).cue!.progress, 0.5)
     assert.equal(guidedFrame(next, next.duration).to, a)
   }
   const jump = timeMove(planMove(scene, size, a, b, undefined, 'straight', from, to), t)
@@ -190,11 +269,15 @@ test('default and custom durations hold the real files without losing the select
     jump.segments.some((s) => s.edge),
     false,
   )
-  assert.equal(jump.duration, moveTime(t) - t.connection)
+  const panZ = jump.segments.find((s) => s.kind === 'pan')!.from.z
+  closeTo(jump.duration, Math.log2(a.z / panZ) * 1200 + Math.log2(b.z / panZ) * 550 + 2 * 650 + 840)
   for (const motion of ['straight', 'curved'] as const) {
     const noLink = planMove(scene, size, a, b, undefined, motion, from, to)
     const noHolds = timeMove(noLink, { ...t, hold: 0 })
-    assert.equal(noHolds.duration, t.zoomOut + t.pan + t.zoomIn)
+    closeTo(
+      noHolds.duration,
+      Math.log2(a.z / noLink.scale) * t.zoomOut + t.pan + Math.log2(b.z / noLink.scale) * t.zoomIn,
+    )
     assert.ok(noHolds.segments.every((s) => !s.file && !s.edge))
   }
   const stationary = timeMove(planMove(scene, size, a, a, link), t)
@@ -211,12 +294,14 @@ test('deep zoom holds keep the same anchor, pan at a fixed scale, and skip zero-
   const last = focus(scene, to, size, 12)
   const plan = planMove(scene, size, first, last, { from, to, label: 'HTTP' })
   const track = timeMove(plan, defaultTiming)
-  assert.equal(track.duration, 3500)
+  const outLevels = Math.log2(first.z / plan.scale)
+  const inLevels = Math.log2(last.z / plan.scale)
+  closeTo(track.duration, 800 * (outLevels + inLevels) + 1900)
   assert.ok(track.segments.some((s) => s.kind === 'leaveFile'))
   const sum = (keys: string[]) =>
     track.segments.filter((s) => keys.includes(s.kind)).reduce((total, s) => total + s.ms, 0)
-  assert.equal(sum(['zoomOut', 'leaveFile']), 800)
-  assert.equal(sum(['approachFile', 'zoomIn']), 800)
+  closeTo(sum(['zoomOut', 'leaveFile']), 800 * outLevels)
+  closeTo(sum(['approachFile', 'zoomIn']), 800 * inLevels)
   assert.equal(sum(['panOut', 'panIn']), 500)
   for (const segment of track.segments) {
     if (segment.from.z === segment.to.z) continue
@@ -233,7 +318,10 @@ test('deep zoom holds keep the same anchor, pan at a fixed scale, and skip zero-
       connection: mask & 16 ? 350 : 0,
     }
     const next = timeMove(plan, t)
-    assert.equal(next.duration, moveTime(t))
+    closeTo(
+      next.duration,
+      t.zoomOut * outLevels + t.zoomIn * inLevels + 2 * t.hold + t.connection + t.pan,
+    )
     assert.equal(
       next.segments.every((s) => s.ms > 0),
       true,
