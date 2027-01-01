@@ -421,6 +421,7 @@ export function EditService({
     ['web', 'Web client'],
     ['gateway', 'Gateway'],
     ['api', 'API server'],
+    ['queue', 'Message queue'],
     ['worker', 'Background worker'],
     ['postgres', 'PostgreSQL'],
     ['redis', 'Redis'],
@@ -552,6 +553,11 @@ export function Help({ close, model }: Close & { model: Model }) {
         <p>
           Edits save automatically as <b>Custom</b> in this browser. Choose <b>Restore defaults</b> to
           clear those edits and return to 0.8 seconds per level each way and 2 seconds to read the code.
+        </p>
+        <p>
+          In <b>Settings → Appearance</b>, choose a theme or edit service colors, connections, selected
+          files and source highlights. Each theme remembers its colors in this browser. Import or export
+          a theme as JSON to use it elsewhere.
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.

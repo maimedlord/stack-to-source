@@ -92,28 +92,34 @@ function SampleMap({
         </clipPath>
       </defs>
       <g transform={`translate(${x},${y}) scale(${scale})`}>
-        <g opacity={pair} fill="var(--active)">
+        <g opacity={pair} fill="var(--connection, var(--active))">
           <line
             x1={stacked ? 0 : start}
             y1={stacked ? start : 0}
             x2={stacked ? 0 : end}
             y2={stacked ? end : 0}
             strokeWidth="2"
-            stroke={connected ? 'var(--active)' : '#435468'}
+            stroke={connected ? 'var(--connection,var(--active))' : 'var(--rim, #435468)'}
           />
           {connected && (
             <>
               <path
                 transform={stacked ? `translate(0,${end}) rotate(90)` : `translate(${end},0)`}
                 d="M-6 -4L0 0L-6 4"
-                stroke="var(--active)"
+                stroke="var(--connection, var(--active))"
                 fill="none"
                 strokeWidth="2"
               />
               <circle r="4" cx={stacked ? 0 : travel} cy={stacked ? travel : 0} />
               <g transform={stacked ? `translate(0,${tag})` : `translate(${tag},0)`}>
                 <rect x="-22" y="-10" width="44" height="20" rx="5" />
-                <text y="4" textAnchor="middle" fill="#0e221c" fontWeight="650" fontSize="12">
+                <text
+                  y="4"
+                  textAnchor="middle"
+                  fill="var(--on-connection, #0e221c)"
+                  fontWeight="650"
+                  fontSize="12"
+                >
                   calls
                 </text>
               </g>
@@ -141,10 +147,10 @@ function SampleMap({
                   width={width}
                   height={folderHeight}
                   rx="10"
-                  fill="#171f2a"
-                  stroke="#394759"
+                  fill="var(--map-label, #171f2a)"
+                  stroke="var(--rim, #394759)"
                 />
-                <Folder x={left + 12} y={top + header / 2 - 7} size={14} color="#95b4ff" />
+                <Folder x={left + 12} y={top + header / 2 - 7} size={14} color="var(--info, #95b4ff)" />
                 <text
                   x={left + 33}
                   y={top + header / 2 + 4}
@@ -163,10 +169,10 @@ function SampleMap({
                         width={width - 16}
                         height={row}
                         rx="5"
-                        fill="#202a37"
+                        fill="var(--control, #202a37)"
                       />
-                      <FileCode2 x={left + 17} y={-7} size={14} color="#99a7ba" />
-                      <text x={left + 38} y={4} fontSize="11.5" fill="#b1bdcc">
+                      <FileCode2 x={left + 17} y={-7} size={14} color="var(--detail, #99a7ba)" />
+                      <text x={left + 38} y={4} fontSize="11.5" fill="var(--detail, #b1bdcc)">
                         {name}
                       </text>
                     </g>
@@ -180,12 +186,22 @@ function SampleMap({
                   width={wide}
                   height={tall}
                   rx="6"
-                  fill={zoom > 0.4 ? '#0e141d' : focus ? '#173933' : '#202a37'}
-                  stroke={focus || connected || zoom > 0 ? 'var(--active)' : '#435468'}
+                  fill={
+                    zoom > 0.4
+                      ? 'var(--code-bg, #0e141d)'
+                      : focus
+                        ? 'var(--selection-bg,#173933)'
+                        : 'var(--control, #202a37)'
+                  }
+                  stroke={
+                    focus || connected || zoom > 0
+                      ? 'var(--selection,var(--active))'
+                      : 'var(--rim, #435468)'
+                  }
                   strokeWidth={focus && zoom < 0.4 ? 2.4 : 1.4}
                 />
                 <g opacity={1 - smooth(clamp((zoom - 0.22) / 0.2, 0, 1))}>
-                  <FileCode2 x={-wide / 2 + 9} y={-7} size={14} color="var(--active)" />
+                  <FileCode2 x={-wide / 2 + 9} y={-7} size={14} color="var(--selection,var(--active))" />
                   <text x={-wide / 2 + 30} y={4} fontWeight="600" fontSize="12" fill="var(--text)">
                     {item.files[item.active]}
                   </text>
@@ -193,12 +209,23 @@ function SampleMap({
                 <g clipPath={`url(#${clip})`} opacity={smooth(clamp((zoom - 0.4) / 0.22, 0, 1))}>
                   {levels > 1 && <CodeContext level={level} levels={levels} width={blockW} />}
                   <g transform={`scale(${codeScale})`}>
-                    <rect x={-blockW / 2} y="-69" width={blockW} height="138" fill="#0e141d" />
-                    <FileCode2 x={-blockW / 2 + 14} y={-56} size={15} color="var(--active)" />
+                    <rect
+                      x={-blockW / 2}
+                      y="-69"
+                      width={blockW}
+                      height="138"
+                      fill="var(--code-bg, #0e141d)"
+                    />
+                    <FileCode2
+                      x={-blockW / 2 + 14}
+                      y={-56}
+                      size={15}
+                      color="var(--selection,var(--active))"
+                    />
                     <text x={-blockW / 2 + 38} y="-44" fontSize="12" fill="var(--text)" fontWeight="570">
                       {item.folder}/{item.files[item.active]}
                     </text>
-                    <path d={`M${-blockW / 2} -30h${blockW}`} stroke="#2a3745" />
+                    <path d={`M${-blockW / 2} -30h${blockW}`} stroke="var(--divider, #2a3745)" />
                     {item.code.map((line, j) => (
                       <g key={line} transform={`translate(0,${j * 25 - 5})`}>
                         {item.line === j && (
@@ -207,14 +234,20 @@ function SampleMap({
                             y="-16"
                             width={blockW - 2}
                             height="24"
-                            fill="#173933"
+                            fill="var(--source-bg,#173933)"
                           />
                         )}
                         <text
                           x={-blockW / 2 + 20}
                           fontSize={blockW < 250 ? 12 : 13}
                           xmlSpace="preserve"
-                          fill={item.line === j ? 'var(--active)' : j === 0 ? '#d3b6ff' : 'var(--sub)'}
+                          fill={
+                            item.line === j
+                              ? 'var(--source,var(--active))'
+                              : j === 0
+                                ? 'var(--syntax-keyword, #d3b6ff)'
+                                : 'var(--sub)'
+                          }
                         >
                           {line}
                         </text>
@@ -244,33 +277,44 @@ function CodeContext({ level, levels, width }: { level: number; levels: number; 
     if (scale > 2 || scale < 0.04) return null
     return (
       <g key={i} transform={`scale(${scale})`}>
-        <rect x={-width / 2} y="-69" width={width} height="138" fill="#101824" />
+        <rect x={-width / 2} y="-69" width={width} height="138" fill="var(--map-label, #101824)" />
         <rect
           x={-width / 4 - 2}
           y="-36.5"
           width={width / 2 + 4}
           height="73"
-          fill="#193933"
-          stroke="#5cd7b6"
+          fill="var(--selection-bg, #193933)"
+          stroke="var(--selection, #5cd7b6)"
           rx="3"
         />
         {[-57, -45, 45, 57].map((y, j) => (
           <g key={y} transform={`translate(${-width * (j % 2 ? 0.34 : 0.41)},${y})`}>
-            <rect width={width * 0.11} height="5" rx="2" fill={j % 2 ? '#6797c9' : '#b197da'} />
+            <rect
+              width={width * 0.11}
+              height="5"
+              rx="2"
+              fill={j % 2 ? 'var(--info, #6797c9)' : 'var(--syntax-keyword, #b197da)'}
+            />
             <rect
               x={width * 0.13}
               width={width * (0.19 + 0.035 * ((i + j) % 4))}
               height="5"
               rx="2"
-              fill="#596b81"
+              fill="var(--detail, #596b81)"
             />
-            <rect x={width * 0.47} width={width * 0.12} height="5" rx="2" fill="#688e7c" />
+            <rect
+              x={width * 0.47}
+              width={width * 0.12}
+              height="5"
+              rx="2"
+              fill="var(--syntax-string, #688e7c)"
+            />
           </g>
         ))}
         <path
           d={`M${-width * 0.33} -28v56h${width * 0.05}`}
           fill="none"
-          stroke="#3e5369"
+          stroke="var(--rim, #3e5369)"
           strokeWidth="2"
         />
       </g>

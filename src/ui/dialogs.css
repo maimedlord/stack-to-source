@@ -1,22 +1,20 @@
 dialog {
   padding: 0;
   margin: auto;
-  border: 1px solid #394350;
-  background: #171c24;
+  border: 1px solid var(--rim, #394350);
+  background: var(--panel, #171c24);
   color: var(--text);
   border-radius: 15px;
   width: min(510px, calc(100vw - 32px));
   max-height: calc(100dvh - 52px);
-  box-shadow:
-    0 22px 110px #000a,
-    0 2px 6px #0004;
+  box-shadow: var(--shadow-dialog, 0 22px 110px #000a, 0 2px 6px #0004);
   overscroll-behavior: contain;
 }
 dialog[open] {
   animation: fade-in 0.14s ease-out;
 }
 dialog::backdrop {
-  background: #030507a6;
+  background: var(--scrim, #030507a6);
   backdrop-filter: blur(4px);
 }
 @keyframes fade-in {
@@ -62,24 +60,24 @@ dialog::backdrop {
   justify-content: flex-start;
   gap: 14px;
   padding: 16px 15px;
-  border: 1px solid #343e4b;
+  border: 1px solid var(--rim, #343e4b);
   border-radius: 9px;
-  background: #1d242d;
+  background: var(--control, #1d242d);
   text-align: left;
   color: var(--copy);
 }
 .choice.featured {
-  background: #1b3331;
-  border-color: #326459;
+  background: var(--active-soft, #1b3331);
+  border-color: var(--active-rim, #326459);
   color: var(--active);
 }
 .choice:hover {
-  background: #262f3b;
-  border-color: #536072;
+  background: var(--rollover, #262f3b);
+  border-color: var(--rim-hover, #536072);
 }
 .choice.featured:hover {
-  background: #23433e;
-  border-color: #55bfa2;
+  background: var(--active-hover, #23433e);
+  border-color: var(--active-rim, #55bfa2);
 }
 .choice span,
 .result span {
@@ -93,7 +91,7 @@ dialog::backdrop {
 .result b {
   font-size: 13.5px;
   font-weight: 560;
-  color: #e4eaf4;
+  color: var(--heading, #e4eaf4);
   letter-spacing: -0.12px;
 }
 .choice small,
@@ -104,7 +102,7 @@ dialog::backdrop {
   line-height: 1.35;
 }
 .choice.featured small {
-  color: #a7bdb8;
+  color: var(--active-detail, #a7bdb8);
 }
 .choice > svg:last-child {
   margin-left: auto;
@@ -143,14 +141,14 @@ dialog.find {
   gap: 12px;
   padding: 0 19px;
   height: 57px;
-  color: #afbccb;
-  border-bottom: 1px solid #303743;
+  color: var(--detail, #afbccb);
+  border-bottom: 1px solid var(--divider, #303743);
 }
 .find-input input {
   height: 100%;
   flex: 1;
   font-size: 14px;
-  color: #e2e9f4;
+  color: var(--heading, #e2e9f4);
 }
 .results {
   max-height: min(52vh, 420px);
@@ -173,12 +171,12 @@ dialog.find {
   background: none;
 }
 .result.chosen {
-  background: #233835;
-  color: #99d3c7;
+  background: var(--active-soft, #233835);
+  color: var(--active-detail, #99d3c7);
 }
 .result:hover {
-  background: #26313c;
-  color: #c2cfdd;
+  background: var(--rollover, #26313c);
+  color: var(--label, #c2cfdd);
 }
 .result b,
 .result small {
@@ -196,7 +194,7 @@ dialog.find {
   gap: 2px;
 }
 .result small {
-  color: #98a6b8;
+  color: var(--detail, #98a6b8);
 }
 .result span small {
   font-family: var(--mono);
@@ -237,8 +235,8 @@ dialog.find {
 .text-input,
 .finder.compact {
   width: 100%;
-  background: #11161d;
-  border: 1px solid #343c48;
+  background: var(--well, #11161d);
+  border: 1px solid var(--rim, #343c48);
   border-radius: 8px;
   font-size: 13px;
   color: var(--text);
@@ -248,7 +246,7 @@ dialog.find {
 }
 .text-input:focus,
 .finder.compact:focus-within {
-  border-color: #4c9988;
+  border-color: var(--active-rim, #4c9988);
   box-shadow: 0 0 0 3px #65d0af0a;
 }
 .finder.compact {
@@ -361,7 +359,7 @@ dialog.find {
   display: grid;
   gap: 8px;
   border-radius: 8px;
-  background: #11161d;
+  background: var(--well, #11161d);
   border: 1px solid var(--border);
   padding: 15px;
 }
@@ -372,7 +370,7 @@ dialog.find {
   justify-content: space-between;
 }
 .key-grid span {
-  color: #bec8d4;
+  color: var(--label, #bec8d4);
   text-align: right;
   font-size: 12.5px;
 }
@@ -392,13 +390,13 @@ dialog.find {
   color: var(--active);
 }
 .warnings p {
-  color: #e4b979;
+  color: var(--warning-ink, #e4b979);
   overflow-wrap: anywhere;
 }
 dialog.wide {
   width: min(1160px, 94vw);
   border-radius: 13px;
-  background: #11161e;
+  background: var(--code-bg, #11161e);
   overflow: hidden;
 }
 .reader {
@@ -416,8 +414,8 @@ dialog.wide {
 .reader > header {
   gap: 12px;
   padding: 15px 19px;
-  background: #181e27;
-  border-bottom: 1px solid #2b343f;
+  background: var(--control, #181e27);
+  border-bottom: 1px solid var(--divider, #2b343f);
 }
 .reader-title {
   min-width: 0;
@@ -475,22 +473,22 @@ dialog.wide {
   display: flex;
   white-space: pre;
   align-items: flex-start;
-  color: #d6dfea;
+  color: var(--label, #d6dfea);
   padding-right: 25px;
 }
 .reader-line:hover {
-  background: #212c39;
+  background: var(--rollover, #212c39);
 }
 .reader-line.hot {
-  background: #183833;
-  box-shadow: inset 3px 0 var(--active);
+  background: var(--source-bg, #183833);
+  box-shadow: inset 3px 0 var(--source, var(--active));
 }
 .reader-line.found {
-  background: #383624;
+  background: var(--find-bg, #383624);
 }
 .line-num {
   user-select: none;
-  color: #64758b;
+  color: var(--code-line, #64758b);
   font-size: 12px;
   width: 70px;
   text-align: right;
@@ -498,14 +496,14 @@ dialog.wide {
   flex: none;
 }
 .reader-line.hot .line-num {
-  color: #a0d6ca;
+  color: var(--source, #a0d6ca);
 }
 .reader > footer {
   height: 34px;
   padding: 0 19px;
   color: var(--sub);
   font-size: 11.5px;
-  background: #181e27;
+  background: var(--control, #181e27);
   border-top: 1px solid var(--border);
 }
 .copied {
@@ -514,50 +512,50 @@ dialog.wide {
   top: 100%;
   padding: 5px 8px;
   border-radius: 5px;
-  background: #2b3744;
+  background: var(--rollover, #2b3744);
   white-space: nowrap;
   font-size: 11px;
-  color: #b1eddb;
+  color: var(--active-detail, #b1eddb);
 }
 .tok-comment {
-  color: #8095a7;
+  color: var(--syntax-comment, #8095a7);
   font-style: italic;
 }
 .tok-keyword,
 .tok-operator,
 .tok-modifier {
-  color: #c4a1fa;
+  color: var(--syntax-keyword, #c4a1fa);
 }
 .tok-number,
 .tok-atom,
 .tok-bool,
 .tok-constant {
-  color: #f3bb81;
+  color: var(--syntax-number, #f3bb81);
 }
 .tok-string,
 .tok-string2,
 .tok-regexp {
-  color: #93d6a9;
+  color: var(--syntax-string, #93d6a9);
 }
 .tok-variableName.tok-definition,
 .tok-typeName,
 .tok-className,
 .tok-tagName {
-  color: #81bdff;
+  color: var(--syntax-name, #81bdff);
 }
 .tok-propertyName,
 .tok-labelName,
 .tok-attributeName {
-  color: #7dd0d9;
+  color: var(--syntax-property, #7dd0d9);
 }
 .tok-punctuation,
 .tok-bracket {
-  color: #9baebf;
+  color: var(--syntax-punctuation, #9baebf);
 }
 .tok-meta,
 .tok-macroName,
 .tok-special {
-  color: #f0cd8b;
+  color: var(--syntax-number, #f0cd8b);
 }
 @media (max-width: 610px) {
   .reader > header {

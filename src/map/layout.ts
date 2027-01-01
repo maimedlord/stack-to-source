@@ -160,7 +160,7 @@ function serviceSlots(nodes: Item[], box: Rect) {
   const columns = [
     top.filter((it) => it.role === 'gateway' || it.role === 'web'),
     top.filter((it) => it.role === 'api' || it.role === 'worker' || it.role === 'normal'),
-    top.filter((it) => it.role === 'postgres' || it.role === 'redis'),
+    top.filter((it) => it.role === 'postgres' || it.role === 'redis' || it.role === 'queue'),
   ].filter((a) => a.length)
   if (columns.length < 2) return slots
   const gutter = columns.length === 3 ? 108 : 135

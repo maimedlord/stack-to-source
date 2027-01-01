@@ -11,7 +11,7 @@ import { CopyButton } from './Source'
 import { ZoomSpeedPicker } from './ZoomSpeed'
 import { type Playback, GuideControls, PlayButton } from './Playback'
 import type { StepLink } from '../map/guided'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -64,6 +64,20 @@ const kinds = {
   store: ['Data store', Database, 'Data'],
   response: ['Response', CodeXml, 'Return'],
 } as const
+
+// A SQL statement lives in application code but represents the database hop.
+function hopStyle(hop: Hop, model: Model) {
+  const role =
+    hop.kind === 'sql' || hop.kind === 'table'
+      ? 'postgres'
+      : hop.kind === 'proxy'
+        ? 'gateway'
+        : (model.items.get(hop.node)?.role ?? 'normal')
+  return {
+    '--hop': 'var(--hop-' + role + ')',
+    '--hop-text': 'var(--on-role-' + role + ')',
+  } as CSSProperties
+}
 
 function hopLabel(a: Hop, b: Hop) {
   return a.kind === 'service'
@@ -501,7 +515,11 @@ export function JourneyPanel({
             const [kind, Icon] = kinds[h.kind],
               ref = h.proof[0]
             return (
-              <div key={i} className={'hop ' + h.kind + (i === index ? ' current' : '')}>
+              <div
+                key={i}
+                style={hopStyle(h, model)}
+                className={'hop ' + h.kind + (i === index ? ' current' : '')}
+              >
                 <button
                   className={'hop-button' + (index === i ? ' active' : '')}
                   aria-current={index === i ? 'step' : undefined}
@@ -556,7 +574,11 @@ export function CompactJourney({
     view.kind === 'path' ? showPath(view.path, index) : jump(view.journey, index, view.branch)
   const kind = view.kind === 'path' ? 'Feature path' : 'Request journey'
   return (
-    <div className="compact-journey panel" aria-label={kind + ' controls'}>
+    <div
+      className="compact-journey panel"
+      style={step ? hopStyle(step, model) : undefined}
+      aria-label={kind + ' controls'}
+    >
       <button
         className="icon-btn"
         title="Previous step"

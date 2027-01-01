@@ -51,6 +51,11 @@ const named: Record<string, Role> = {
   postgres: 'postgres',
   postgresql: 'postgres',
   redis: 'redis',
+  queue: 'queue',
+  rabbitmq: 'queue',
+  'rabbitmq-server': 'queue',
+  kafka: 'queue',
+  activemq: 'queue',
   worker: 'worker',
   workers: 'worker',
 }
@@ -77,7 +82,17 @@ const defaultPorts: Partial<Record<Role, string>> = {
 }
 const roleOf = (name: string): Role =>
   Object.hasOwn(named, name.toLowerCase()) ? named[name.toLowerCase()] : 'normal'
-const rank: Role[] = ['gateway', 'web', 'api', 'postgres', 'redis', 'worker', 'config', 'normal']
+const rank: Role[] = [
+  'gateway',
+  'web',
+  'api',
+  'postgres',
+  'redis',
+  'queue',
+  'worker',
+  'config',
+  'normal',
+]
 const cmp = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 function normalize(path: string) {
   const parts: string[] = []
@@ -175,6 +190,7 @@ function configService(input: Input) {
   const name = basename(input.path).toLowerCase()
   if (name === 'nginx.conf' || (input.external && /\bproxy_pass\s/.test(input.text))) return 'nginx'
   if (name === 'redis.conf') return 'redis'
+  if (name === 'rabbitmq.conf') return 'rabbitmq'
   if (/^(postgresql|pg_hba)\.conf$/.test(name)) return 'postgres'
   if (/\.service$/.test(name)) return name.slice(0, -8)
   if (input.external) return name.replace(/\.[^.]+$/, '') || 'config'
