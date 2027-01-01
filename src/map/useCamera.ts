@@ -21,22 +21,26 @@ import {
 } from './layout'
 import {
   guidedFrame,
-  moveDuration,
+  timeMove,
+  retime,
+  type MoveTrack,
   planMove,
   smooth,
   type ConnectionCue,
   type GuidedPlan,
   type StepLink,
-  type ZoomSpeed,
+  type CameraMotion,
 } from './guided'
+import type { Travel } from './timing'
 
 type Tween = {
   from: Camera
   to: Camera
   start: number
+  pausedAt?: number
   duration: number
   mode: 'zoom' | 'fly'
-  plan?: GuidedPlan & { id: string; line?: number }
+  plan?: GuidedPlan & { id: string; line?: number; track: MoveTrack }
 }
 const idle: Camera = { x: 0, y: 0, z: 1 }
 const dist = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y)
@@ -56,8 +60,17 @@ export function interpolate(a: Camera, b: Camera, t: number, s: Size, fly: boole
   const depth = z / (1 + Math.sin(Math.PI * t) ** 2 * pull)
   return centerView({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }, depth, s)
 }
-export function useCamera(scene: Scene, speed: ZoomSpeed) {
+export type GuideOptions = {
+  timing: Travel
+  motion: CameraMotion
+  paused: boolean
+  onMoving: (moving: boolean) => void
+  onManual: () => void
+}
+
+export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onManual }: GuideOptions) {
   const [cue, setCue] = useState<ConnectionCue>()
+  const [fileHold, setFileHold] = useState<string>()
   const elem = useRef<HTMLElement>(null)
   const [size, setSize] = useState<Size>({ w: 1, h: 1 })
   const [view, setView] = useState<Camera>(idle)
@@ -81,9 +94,13 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
   }, [])
   const stop = useCallback(() => {
     cancelAnimationFrame(raf.current)
-    if (anim.current?.plan) setCue(undefined)
+    if (anim.current?.plan) {
+      setCue(undefined)
+      setFileHold(undefined)
+      onMoving(false)
+    }
     anim.current = null
-  }, [])
+  }, [onMoving])
   const updateNav = useCallback(
     () => setNav({ back: back.current.length > 0, next: ahead.current.length > 0 }),
     [],
@@ -105,8 +122,38 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
     },
     [updateNav],
   )
+  const tick = useCallback(
+    function step(now: number) {
+      const a = anim.current
+      if (!a || a.pausedAt !== undefined) return
+      const t = clamp((now - a.start) / a.duration, 0, 1)
+      if (a.plan) {
+        const frame = guidedFrame(a.plan.track, now - a.start)
+        setCue(frame.cue)
+        setFileHold(frame.file)
+        paint(
+          t === 1
+            ? a.to
+            : frame.from === frame.to
+              ? frame.from
+              : interpolate(frame.from, frame.to, frame.amount, dimensions.current, !!frame.fly),
+        )
+      } else {
+        const f = a.mode === 'zoom' ? 1 - (1 - t) ** 3 : smooth(t)
+        paint(t === 1 ? a.to : interpolate(a.from, a.to, f, dimensions.current, a.mode === 'fly'))
+      }
+      if (t < 1) raf.current = requestAnimationFrame(step)
+      else {
+        anim.current = null
+        if (a.plan) onMoving(false)
+      }
+    },
+    [onMoving, paint],
+  )
+
   const animate = useCallback(
     (target: Camera, mode: Tween['mode'] = 'fly', ms = 415, plan?: Tween['plan']) => {
+      if (!plan) onManual()
       stop()
       if (matchMedia('(prefers-reduced-motion: reduce)').matches || ms === 0) {
         paint(target)
@@ -120,57 +167,53 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
         mode,
         plan,
       }
-      function step(now: number) {
-        const a = anim.current
-        if (!a) return
-        const t = clamp((now - a.start) / a.duration, 0, 1)
-        if (a.plan) {
-          const frame = guidedFrame(a.from, a.to, a.plan, t)
-          setCue(frame.cue)
-          paint(
-            t === 1
-              ? a.to
-              : frame.cue
-                ? frame.from
-                : interpolate(frame.from, frame.to, frame.amount, dimensions.current, !a.plan.context),
-          )
-        } else {
-          const f = mode === 'zoom' ? 1 - (1 - t) ** 3 : smooth(t)
-          paint(t === 1 ? a.to : interpolate(a.from, a.to, f, dimensions.current, mode === 'fly'))
-        }
-        if (t < 1) raf.current = requestAnimationFrame(step)
-        else anim.current = null
-      }
-      raf.current = requestAnimationFrame(step)
+      if (plan) onMoving(true)
+      raf.current = requestAnimationFrame(tick)
     },
-    [paint, stop],
+    [paint, stop, tick, onManual, onMoving],
   )
   const cancelGuide = useCallback(() => {
     if (anim.current?.plan) stop()
   }, [stop])
-  // Retiming the same tween preserves the current frame and the history entry.
+  // Keep the actual frame and history entry on pause. Speed may change
+  // while paused. Resume within the same phase of the move.
   useLayoutEffect(() => {
     const a = anim.current
     if (!a?.plan) return
-    const duration = moveDuration(a.plan, speed)
+    const now = performance.now()
+    if (paused) {
+      if (a.pausedAt === undefined) {
+        a.pausedAt = now
+        cancelAnimationFrame(raf.current)
+      }
+      return
+    }
+    const track = timeMove(a.plan, timing)
+    const { duration } = track
     if (!duration) {
       stop()
       paint(a.to)
       return
     }
-    const now = performance.now()
-    a.start = now - ((now - a.start) * duration) / a.duration
+    const elapsed = (a.pausedAt ?? now) - a.start
+    a.start = now - retime(a.plan.track, track, elapsed)
+    a.plan.track = track
     a.duration = duration
-  }, [speed, stop, paint])
+    if (a.pausedAt !== undefined) {
+      a.pausedAt = undefined
+      raf.current = requestAnimationFrame(tick)
+    }
+  }, [paused, timing, stop, paint, tick])
   const guide = useCallback(
-    (id: string, line?: number, edge?: StepLink) => {
+    (id: string, line?: number, edge?: StepLink, source?: string) => {
       const size = dimensions.current
       const target = focus(scene, id, size, line)
-      const plan = { ...planMove(scene, size, current.current, target, edge), id, line }
+      const plan = planMove(scene, size, current.current, target, edge, motion, source, id)
+      const track = timeMove(plan, timing)
       mark()
-      animate(target, 'fly', moveDuration(plan, speed), plan)
+      animate(target, 'fly', track.duration, { ...plan, track, id, line })
     },
-    [scene, speed, mark, animate],
+    [scene, timing, motion, mark, animate],
   )
   const zoom = useCallback(
     (mult: number, pos?: Point, snap = false) => {
@@ -198,11 +241,12 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
       mark(true)
       const dest = at(start, pos || center(dimensions.current), z)
       if (snap) {
+        onManual()
         stop()
         paint(dest)
       } else animate(dest, 'zoom', 160)
     },
-    [homeCam, animate, mark, stop, paint, scene],
+    [homeCam, animate, mark, stop, paint, scene, onManual],
   )
   const go = useCallback(
     (id: string, line?: number) => {
@@ -227,11 +271,12 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
   const pan = useCallback(
     (dx: number, dy: number) => {
       const c = current.current
+      onManual()
       stop()
       mark(true)
       paint({ ...c, x: c.x + dx, y: c.y + dy })
     },
-    [mark, paint, stop],
+    [mark, paint, stop, onManual],
   )
   const moveTo = useCallback(
     (p: Point, instant = false) => {
@@ -285,6 +330,7 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
 
   const down = (e: ReactPointerEvent<HTMLElement>) => {
     if ((e.target as Element).closest('[data-hud]') || e.button > 1) return
+    onManual()
     stop()
     taps.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (taps.current.size === 1) {
@@ -338,6 +384,7 @@ export function useCamera(scene: Scene, speed: ZoomSpeed) {
     guide,
     cancelGuide,
     cue,
+    fileHold,
     reset,
     navigate,
     pan,

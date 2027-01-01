@@ -1,7 +1,6 @@
 import { useState, useMemo, useRef, useLayoutEffect, type ReactNode } from 'react'
 import {
   ArrowLeft,
-  ArrowRight,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronDown,
@@ -34,7 +33,7 @@ import {
 import { type WirePack } from '../map/Wires'
 import { accent, NodeIcon, PathIcon } from './icons'
 import { CopyButton } from './Source'
-import { ZoomSpeedPicker } from './ZoomSpeed'
+import { type Playback, GuideControls } from './Playback'
 import {
   type useJourneyFilters,
   JourneyList,
@@ -51,6 +50,7 @@ export type Side =
   | { kind: 'path'; path: Pathway; index: number }
   | { kind: 'wire'; pack: WirePack }
 type Props = {
+  playback: Playback
   filters: ReturnType<typeof useJourneyFilters>
   jump: Jump
   model: Model
@@ -364,6 +364,14 @@ function Feature({ path, index, props }: { path: Pathway; index: number; props: 
   const [confirm, setConfirm] = useState(false)
   const editable = !props.model.paths.some((p) => p.id === path.id)
   const current = props.model.items.get(path.steps[index])
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || el.scrollHeight <= el.clientHeight) return
+    const active = el.querySelector('.path-step.active')
+    if (active) active.scrollIntoView({ block: 'nearest' })
+    else el.scrollTop = 0
+  }, [index])
   return (
     <>
       <div className="inspection">
@@ -403,36 +411,22 @@ function Feature({ path, index, props }: { path: Pathway; index: number; props: 
             </button>
           </div>
         )}
-        <ZoomSpeedPicker />
-        <div className="step-nav">
-          <button
-            disabled={index < 0}
-            aria-label="Previous step"
-            className="icon-btn"
-            onClick={() => props.showPath(path, index - 1)}
-          >
-            <ArrowLeft size={15} />
-          </button>
-          <button className="text-btn" onClick={() => props.showPath(path, -1)}>
-            {index < 0 ? path.steps.length + ' stops' : index + 1 + ' / ' + path.steps.length}
-          </button>
-          <button
-            disabled={index === path.steps.length - 1}
-            aria-label="Next step"
-            className="icon-btn"
-            onClick={() => props.showPath(path, index + 1)}
-          >
-            <ArrowRight size={15} />
-          </button>
-        </div>
+        <GuideControls
+          playback={props.playback}
+          kind="path"
+          index={index}
+          count={path.steps.length}
+          go={(i) => props.showPath(path, i)}
+        />
       </div>
-      <div className="path-steps">
+      <div className="path-steps" ref={list}>
         {path.steps.map((k, i) => {
           const it = props.model.items.get(k)!
           return (
             <button
               key={i}
               className={'path-step' + (index === i ? ' active' : '')}
+              aria-current={index === i ? 'step' : undefined}
               onClick={() => props.showPath(path, i)}
             >
               <em>{i + 1}</em>
@@ -446,24 +440,14 @@ function Feature({ path, index, props }: { path: Pathway; index: number; props: 
           )
         })}
       </div>
-      <div className="path-actions">
-        {current?.file && (
+      {current?.file && (
+        <div className="path-actions">
           <button className="btn full" onClick={() => props.read(current.id)}>
             <CodeXml size={15} />
             Read source
           </button>
-        )}
-        {index < 0 ? (
-          <button className="btn primary full" onClick={() => props.showPath(path, 0)}>
-            Start path <ArrowRight size={15} />
-          </button>
-        ) : (
-          <button className="btn full" onClick={() => props.showPath(path, -1)}>
-            <MapIcon size={15} />
-            Overview
-          </button>
-        )}
-      </div>
+        </div>
+      )}
     </>
   )
 }
@@ -560,11 +544,17 @@ export function Rail(props: Props) {
   const root = model.items.get(rootID)!
   const explore = panel.kind === 'explore'
   return (
-    <aside className={'rail' + (panel.kind === 'journey' ? ' journey-rail' : '')} aria-label="Explorer">
+    <aside
+      className={
+        'rail' + (panel.kind === 'journey' ? ' journey-rail' : panel.kind === 'path' ? ' path-rail' : '')
+      }
+      aria-label="Explorer"
+    >
       <RailHead label="Explorer" props={props} back={!explore} />
       <div className="rail-scroll" ref={scroll} key={panel.kind === 'inspect' ? panel.id : panel.kind}>
         {panel.kind === 'journey' && (
           <JourneyPanel
+            playback={props.playback}
             model={model}
             view={panel}
             jump={props.jump}

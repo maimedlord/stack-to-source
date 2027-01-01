@@ -9,6 +9,7 @@ import {
 import { journeyStatus } from '../model'
 import { CopyButton } from './Source'
 import { ZoomSpeedPicker } from './ZoomSpeed'
+import { type Playback, GuideControls, PlayButton } from './Playback'
 import type { StepLink } from '../map/guided'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -19,7 +20,6 @@ import {
   CodeXml,
   Database,
   Globe,
-  Map as MapIcon,
   MousePointerClick,
   Network,
   Route,
@@ -45,7 +45,12 @@ import {
 
 export type JourneyView = { kind: 'journey'; journey: Journey; branch: number; index: number }
 export type Jump = (journey: Journey, index?: number, branch?: number) => void
-type ViewProps = { view: JourneyView; jump: Jump; read: (id: string, n: number) => void }
+type ViewProps = {
+  playback: Playback
+  view: JourneyView
+  jump: Jump
+  read: (id: string, n: number) => void
+}
 const kinds = {
   event: ['Browser event', MousePointerClick, 'Event'],
   request: ['HTTP request', Globe, 'HTTP'],
@@ -372,6 +377,7 @@ export function journeyText({ journey, branch }: JourneyView) {
   ].join('\n')
 }
 export function JourneyPanel({
+  playback,
   model,
   view,
   jump,
@@ -453,42 +459,7 @@ export function JourneyPanel({
             {current.name}
           </div>
         )}
-        <ZoomSpeedPicker />
-        <div className="journey-controls">
-          {index < 0 ? (
-            <button className="btn primary" onClick={() => next(0)}>
-              Start journey <ArrowRight size={15} />
-            </button>
-          ) : (
-            <button className="btn" onClick={() => next(-1)}>
-              <MapIcon size={14} />
-              Overview
-            </button>
-          )}
-          <div className="progress-nav">
-            <button
-              className="icon-btn"
-              aria-label="Previous step"
-              title="Previous step  ["
-              disabled={index < 0}
-              onClick={() => next(index - 1)}
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <span aria-live="polite">
-              {index < 0 ? hops.length + ' steps' : index + 1 + ' / ' + hops.length}
-            </span>
-            <button
-              className="icon-btn"
-              title="Next step  ]"
-              aria-label="Next step"
-              disabled={index === hops.length - 1}
-              onClick={() => next(index + 1)}
-            >
-              <ArrowRight size={15} />
-            </button>
-          </div>
-        </div>
+        <GuideControls playback={playback} kind="journey" index={index} count={hops.length} go={next} />
       </div>
       <div className="journey-body" ref={list}>
         <EvidenceSummary
@@ -561,6 +532,7 @@ export function JourneyPanel({
   )
 }
 export function CompactJourney({
+  playback,
   view,
   jump,
   read,
@@ -604,6 +576,7 @@ export function CompactJourney({
         </small>
         <b>{step?.title || item?.name || name}</b>
       </button>
+      <PlayButton playback={playback} kind={view.kind} compact />
       <ZoomSpeedPicker compact />
       {r && (
         <button

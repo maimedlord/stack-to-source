@@ -36,7 +36,7 @@ On Linux or WSL, `./start.sh` also works directly after cloning. It installs mis
 
 1. Point at **API server → services → inventory.py** and scroll in. Keep the pointer over the file. The SQL that updates stock becomes readable inside `reserve_stock`.
 2. Under **Connections here**, follow `checkout` to its caller or `products` to the corresponding database table. Click a connection to inspect the lines that explain it.
-3. Press **F** to fit the whole map. Under **Request journeys**, select **POST /api/checkout → Start journey**. Press **]** to follow the request or **[** to go back.
+3. Press **F** to fit the whole map. Under **Request journeys**, open **POST /api/checkout**. Choose **Play journey** to follow the request automatically or **Start journey** to step through it with **]** and **[**.
 4. Open the project menu and select **Explore this app**. Search for `readBrowserFiles` to see how Stack to Source reads a folder.
 
 ## Request journeys
@@ -61,15 +61,26 @@ Choose a destination to follow either operation reached from this handler.
 
 The analyzer builds these journeys from the files. Try opening `examples/marketplace` as a regular folder. It finds the requests without the demo layout or the hand-authored **Feature paths**.
 
-### Adjust the zoom speed
+### Play a journey or step through it
 
-Use **Zoom speed** next to the step controls in **Request journeys** or **Feature paths**. On a phone or with the Explorer closed, tap the gauge icon. Your choice is saved in this browser across projects.
+Choose a destination, then select **Play journey** to follow every step to the last available source reference. **Pause** holds the current view, even partway through a zoom or a connection highlight. **Resume** continues from there. At the last step, **Replay** starts again from the beginning.
 
-Choose **Normal** (the default, about 1.5 seconds), **Fast** (0.5 seconds), **Slow** (3 seconds) or **Presentation** (5 seconds) for a full move between services. Short moves take less time. **Instant** skips the animation, as does the system's reduced-motion setting.
+For manual control, choose **Start journey**, use **[** and **]** or select any step. **Play journey** can continue from that step. Choosing another step or moving the map by hand ends playback. Opening the source reader or switching tabs pauses it. The same controls work in **Feature paths** with **Start path** and **Play path**.
 
-Try **Presentation** on `POST /api/checkout`. Select **HTTP request**, then press **]**. The map pulls back, highlights the HTTP connection from the web client to Nginx, then zooms in on `proxy_pass`. A dashed **Path order** line in a feature path shows a reading sequence where the map has no direct connection. Skipping steps does not create a new link.
+### Adjust journey timing
 
-Change speed even during a move. Scroll, pinch or drag to take control of the map. Manual navigation keeps its usual speed.
+Open the **Settings** gear in the top bar or choose **Zoom speed → Customize timings…**. Under **Journey timing**, select **Play preview** to try the move from `checkout.py` to `inventory.py` without losing your place. Opening Settings pauses autoplay. Choose **Done**, then **Resume** when you're ready.
+
+A full move on **Default** takes **3.5 seconds**. The camera spends 0.8 seconds zooming out and 0.8 seconds zooming in. It holds each highlighted file among its neighbors for 0.4 seconds. The 0.5-second pan is split around a 0.6-second connection highlight. During playback, **Read code** adds **2 seconds** after arrival. Short moves within a file skip the two holds.
+
+- Drag a slider or type a time in seconds. For more time to spot a file, increase **Hold per file**. For more time on a line, increase **Read code**.
+- Changes save automatically as **Custom** in this browser for this viewer. Try another preset and select **Custom** to return to your timings. **Restore defaults** clears the custom timings and restores the 3.5-second move and 2-second read time. It keeps your camera choice.
+- In the Explorer, **Zoom speed** also offers **Fast** (0.5 seconds), **Normal** (1.5), **Slow** (3) and **Presentation** (5). These presets keep their original timing without file holds. **Instant** and the system's reduced-motion setting skip map animation. **Read time** controls the wait after arrival.
+- **Camera** defaults to **Straight**. The map zooms straight out, pans at a fixed scale, then zooms straight in. Choose **Curved** for the original motion. Camera changes apply to the next move.
+
+On a phone or with the Explorer closed, use the play button and the gauge icon for playback and zoom speed. Tap the step title to reopen the full controls. On phones, this pauses playback while the list covers the map.
+
+Try **Default** on `POST /api/checkout`. Select **HTTP request**, then press **]**. The map pulls back, highlights the HTTP connection from the web client to Nginx, then zooms in on `proxy_pass`. A dashed **Path order** line in a feature path shows a reading sequence where the map has no direct connection. Skipping steps does not create a new link.
 
 ### What the evidence means
 

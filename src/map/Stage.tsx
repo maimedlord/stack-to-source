@@ -27,8 +27,7 @@ import {
 } from 'lucide-react'
 import { ancestors, type Link, type Pathway, fileID } from '../model'
 import { type Scene, type Rect, world, transform, sheet, blockRect } from './layout'
-import { useCamera, type Controller } from './useCamera'
-import type { ZoomSpeed } from './guided'
+import { useCamera, type Controller, type GuideOptions } from './useCamera'
 import { isOpen, Nodes, relationTargets } from './Nodes'
 import { Wires, type WireOptions, type WirePack } from './Wires'
 import { MiniMap } from './MiniMap'
@@ -43,7 +42,7 @@ export type MapApi = {
 }
 type StageProps = {
   scene: Scene
-  speed: ZoomSpeed
+  guideOptions: GuideOptions
   ref: Ref<MapApi>
   selected?: string
   activePath?: Pathway
@@ -161,7 +160,7 @@ function WireMenu({ opts, setOpts }: { opts: WireOptions; setOpts: (o: WireOptio
 }
 export function Stage(props: StageProps) {
   const { scene, links, activePath, selected } = props
-  const camera = useCamera(scene, props.speed)
+  const camera = useCamera(scene, props.guideOptions)
   const { cancelGuide } = camera
   useLayoutEffect(() => {
     if (!activePath) cancelGuide()
@@ -264,19 +263,26 @@ export function Stage(props: StageProps) {
               related={adjacent}
               openSource={props.read}
               focusedLine={props.line}
+              fileHold={camera.fileHold}
             />
           </div>
-          <Wires
-            scene={scene}
-            view={view}
-            size={size}
-            links={links}
-            selected={!activePath ? selected : undefined}
-            emphasis={emphasis}
-            opts={opts}
-            cue={camera.cue}
-            open={props.openWire}
-          />
+          {camera.fileHold ? (
+            <div className="held-path" data-file={camera.fileHold} dir="ltr">
+              <span>{scene.model.items.get(camera.fileHold)?.file}</span>
+            </div>
+          ) : (
+            <Wires
+              scene={scene}
+              view={view}
+              size={size}
+              links={links}
+              selected={!activePath ? selected : undefined}
+              emphasis={emphasis}
+              opts={opts}
+              cue={camera.cue}
+              open={props.openWire}
+            />
+          )}
         </>
       )}
       <div className="stage-top" data-hud="">

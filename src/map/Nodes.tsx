@@ -1,6 +1,6 @@
 import { type ReactNode, type CSSProperties } from 'react'
 import { ArrowUpRight, Maximize2 } from 'lucide-react'
-import { type Item, type Model, type Link, contains } from '../model'
+import { type Item, type Model, type Link, contains, ancestors } from '../model'
 import { NodeIcon, accent } from '../ui/icons'
 import { CodeLine } from '../ui/Source'
 import {
@@ -25,6 +25,7 @@ type Props = {
   related: Set<string>
   openSource: (id: string) => void
   focusedLine?: { id: string; n: number }
+  fileHold?: string
 }
 const pos = (r: Rect) => ({ left: r.x, top: r.y, width: r.w, height: r.h })
 export function isOpen(tile: Tile, r: Rect, model: Model) {
@@ -372,16 +373,18 @@ export function Nodes(props: Props) {
   const { scene, view, size, selected, emphasis } = props,
     model = scene.model
   const nodes: ReactNode[] = []
+  const trail = props.fileHold ? new Set(ancestors(model, props.fileHold).map((a) => a.id)) : undefined
   function emit(tile: Tile) {
     const b = transform(tile.box, view)
     if (!overlaps(b, size, 4) || b.w < 4 || b.h < 3) return
     const item = model.items.get(tile.id)!
-    const open = isOpen(tile, b, model)
+    const held = props.fileHold === tile.id
+    const open = isOpen(tile, b, model) || (!!tile.children.length && !!trail?.has(tile.id))
     const isSource =
       item.kind === 'file' && b.h >= 100 && b.w >= 285 && !(item.lang === 'SQL' && b.w < 365)
     const isTable = item.lang === 'SQL' && b.h > 85
     const isFrame = item.kind !== 'file' || tile.depth < 3 || b.h > 58 || isTable
-    const on = selected === item.id || !!emphasis?.has(item.id)
+    const on = trail ? held : selected === item.id || !!emphasis?.has(item.id)
     const related = props.related.has(item.id)
     const cls = [
       'node',
@@ -391,7 +394,8 @@ export function Nodes(props: Props) {
       isSource ? 'with-source' : '',
       on ? 'on' : '',
       related ? 'related' : '',
-      emphasis && !on ? 'muted' : '',
+      emphasis && !trail && !on ? 'muted' : '',
+      held ? 'file-hold' : '',
       model.sample ? 'demo-item' : '',
     ].join(' ')
     const normalRadius = clamp(
@@ -411,7 +415,14 @@ export function Nodes(props: Props) {
         role="button"
         style={style}
       >
-        <Face tile={tile} item={item} box={b} props={props} open={open} />
+        {held ? (
+          <div className="held-file">
+            <NodeIcon item={item} size={16} />
+            <b>{item.name}</b>
+          </div>
+        ) : (
+          <Face tile={tile} item={item} box={b} props={props} open={open} />
+        )}
       </div>,
     )
     if (open) tile.children.forEach(emit)
