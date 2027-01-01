@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, type ReactNode } from 'react'
+import { useState, useMemo, useRef, useLayoutEffect, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -35,7 +35,14 @@ import { type WirePack } from '../map/Wires'
 import { accent, NodeIcon, PathIcon } from './icons'
 import { CopyButton } from './Source'
 import { ZoomSpeedPicker } from './ZoomSpeed'
-import { JourneyList, JourneyPanel, ProofCards, type JourneyView, type Jump } from './Journeys'
+import {
+  type useJourneyFilters,
+  JourneyList,
+  JourneyPanel,
+  ProofCards,
+  type JourneyView,
+  type Jump,
+} from './Journeys'
 
 export type Side =
   | JourneyView
@@ -44,6 +51,7 @@ export type Side =
   | { kind: 'path'; path: Pathway; index: number }
   | { kind: 'wire'; pack: WirePack }
 type Props = {
+  filters: ReturnType<typeof useJourneyFilters>
   jump: Jump
   model: Model
   panel: Side
@@ -500,7 +508,7 @@ function Nearby({ props }: { props: Props }) {
 }
 
 export function Rail(props: Props) {
-  const { panel, model } = props
+  const { panel, model, filters } = props
   const [manual, setManual] = useState(new Set<string>())
   const [overrides, setOverrides] = useState(new Set<string>())
   const scroll = useRef<HTMLDivElement>(null)
@@ -515,10 +523,13 @@ export function Rail(props: Props) {
     [model, tracking],
   )
   const expanded = new Set([...manual, ...follow].filter((id) => !overrides.has(id)))
-  useEffect(() => {
+  useLayoutEffect(() => {
     setOverrides(new Set())
     const el = scroll.current
     if (!el || panel.kind !== 'explore') return
+    // The camera can still be moving when the user returns to the tree.
+    // Don't scroll a hovered control out from under the pointer mid-click.
+    if (!props.selected && el.querySelector('.tree-row:hover')) return
     if (tracking === rootID) {
       el.scrollTop = 0
       return
@@ -532,7 +543,7 @@ export function Rail(props: Props) {
       if (rect.top < bounds.top || rect.bottom > bounds.bottom - 36)
         container.scrollTop += rect.top - bounds.top - bounds.height * 0.5 + 18
     }
-  }, [tracking, panel.kind])
+  }, [tracking, panel.kind, props.selected])
   function toggle(k: string) {
     const opened = new Set(manual),
       closed = new Set(overrides)
@@ -583,7 +594,7 @@ export function Rail(props: Props) {
               </div>
             </nav>
             {!props.selected && props.location !== rootID && <Nearby props={props} />}
-            <JourneyList model={model} jump={props.jump} />
+            <JourneyList model={model} jump={props.jump} filters={filters} />
             <Section
               title="Feature paths"
               action={

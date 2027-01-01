@@ -84,7 +84,8 @@ test('attaching the missing service and proxy resolves a partial request in plac
   await page.getByLabel('Select repository folder').setInputFiles(dir)
   await expect(page.locator('.project-btn strong')).toHaveText('shop')
   await button(page, 'GET /store/cart').click()
-  await expect(page.locator('.journey-gaps')).toContainText('No matching Nginx location')
+  await expect(page.locator('.journey-gaps')).toContainText('No matching HTTP handler')
+  await expect(page.locator('.source-evidence')).toContainText('Deployment unverified')
   await expect(page.locator('.hop.handler')).toHaveCount(0)
   const [picker] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -231,4 +232,66 @@ test('filtering a larger import locates a query and attaching its schema fills i
   await page.locator('.hop.table .hop-button').click()
   await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE bucket_8')
   await expect(page.locator('.hop-proof')).toContainText('attached/items.sql:2')
+})
+
+test('browser, tests and jobs are separated and filters survive following a hook to its declaration', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('library')
+  for (const d of ['web', 'tests', 'jobs']) await mkdir(join(dir, d), { recursive: true })
+  await writeFile(
+    join(dir, 'web', 'Page.jsx'),
+    `import {useShelf} from "./service"
+function Page(){
+  const data=useShelf('books')
+  return <button onClick={()=>fetch('/ping')}>Health</button>
+}`,
+  )
+  await writeFile(
+    join(dir, 'web', 'service.js'),
+    `import {useEffect} from "react"
+function send(name){return fetch('/v1/'+name)}
+export function useShelf(path){useEffect(()=>send(path),[path])}`,
+  )
+  await writeFile(join(dir, 'tests', 'test_index.py'), 'requests.get("/v1/books")')
+  await writeFile(join(dir, 'jobs', 'daily.py'), 'requests.get("/ping")')
+  await writeFile(
+    join(dir, 'app.py'),
+    `@app.get("/v1/books")
+def list_books():
+    return db.execute("SELECT * FROM books")
+@app.get("/ping")
+def ping():
+    return {"alive": True}
+db.executescript("""CREATE TABLE books(id int);""")`,
+  )
+  await start(page)
+  await page.getByLabel('Select repository folder').setInputFiles(dir)
+  await expect(page.locator('.project-btn strong')).toHaveText('library')
+  const origin = page.getByLabel('Journey origin')
+  await expect(origin).toHaveValue('browser')
+  await expect(page.locator('.journey-link')).toHaveCount(2)
+  await expect(page.locator('.result-database strong')).toHaveText('1')
+  await expect(page.locator('.result-response strong')).toHaveText('1')
+  await page.locator('.result-database').click()
+  await expect(page.locator('.journey-link')).toHaveCount(1)
+  await button(page, 'GET /v1/books').click()
+  await expect(page.locator('.source-evidence')).toContainText('Source complete')
+  await expect(page.locator('.source-evidence')).toContainText('Deployment unverified')
+  await page.locator('.source-evidence summary').click()
+  await page.locator('.evidence-breakdown button').filter({ hasText: 'Table or view' }).click()
+  await expect(page.locator('.hop.current')).toHaveClass(/table/)
+  await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE books')
+  await button(page, 'Collapse sidebar').click()
+  await page.locator('.compact-name').click()
+  await button(page, 'Back to explorer').click()
+  await expect(page.locator('.result-database')).toHaveAttribute('aria-pressed', 'true')
+  await origin.selectOption('test')
+  await expect(page.locator('.journey-link')).toHaveCount(1)
+  await expect(page.locator('.journey-link small')).toContainText('Test')
+  await origin.selectOption('job')
+  await expect(page.locator('.journey-link small')).toContainText('Background job')
+  await button(page, 'GET /ping').click()
+  await expect(page.locator('.source-evidence')).toContainText('Response verified')
+  await expect(page.locator('.hop.event')).toHaveCount(0)
 })

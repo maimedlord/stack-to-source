@@ -16,7 +16,13 @@ const top = (model: Model, id: string) =>
     .find((x) => x.kind === 'service')
     ?.id.slice(4)
     .toLowerCase()
-type Resolution = { hops: Hop[]; gaps: string[]; endpoint?: Endpoint; review?: Proof[] }
+type Resolution = {
+  hops: Hop[]
+  notes?: string[]
+  gaps: string[]
+  endpoint?: Endpoint
+  review?: Proof[]
+}
 
 // systemd is evidence about who starts the process, not a network intermediary.
 export class Deployments {
@@ -55,6 +61,7 @@ export class Deployments {
   }
   resolve(model: Model, proxy: ProxyMatch, targets: Endpoint[], port?: string): Resolution {
     const hops: Hop[] = []
+    const notes: string[] = []
     const gaps: string[] = proxy.gap ? [proxy.gap] : []
     const stop = (why?: string, review?: Proof[]) => {
       if (why) gaps.push(why)
@@ -74,10 +81,14 @@ export class Deployments {
       hops.push({
         kind: 'proxy',
         node: fileID(first.file),
-        title: 'Nginx',
-        detail: address
-          ? 'Forwards ' + proxy.url + ' to ' + address + '.'
-          : 'The location matches, but its destination is unresolved.',
+        title: proxy.framework || 'Nginx',
+        detail: proxy.framework
+          ? proxy.blocked
+            ? 'The rewrite destination is unresolved.'
+            : 'Rewrites the request to ' + proxy.url + '. The deployed host is unverified.'
+          : address
+            ? 'Forwards ' + proxy.url + ' to ' + address + '.'
+            : 'The location matches, but its destination is unresolved.',
         proof: [first, ...extra],
       })
     if (proxy.blocked) return stop(undefined, proxy.review)
@@ -106,9 +117,9 @@ export class Deployments {
           commandRefs([unit]),
         )
       if (binding && unit.port !== binding)
-        gaps.push('The startup command does not confirm the target port.')
+        notes.push('The startup command does not confirm the target port.')
       else if (chosen && !binding)
-        gaps.push('The upstream does not specify a port. Only the service name matches.')
+        notes.push('The upstream does not specify a port. Only the service name matches.')
       hops.push({
         kind: 'service',
         node: fileID(unit.unit),
@@ -148,14 +159,11 @@ export class Deployments {
         if (services.length !== 1) return stop('No single local service matches the upstream port.')
         matches = matches.filter((e) => top(model, fileID(e.root)) === services[0][0])
       }
-      gaps.push(
-        'No matching systemd startup command. Attach the .service file to check the entry point.',
-      )
     }
     if (!matches.length)
       return stop('No matching HTTP handler was found for the forwarded method and path.')
     if (matches.length !== 1)
       return stop('Several route declarations match. The handler is ambiguous.', routeRefs(matches))
-    return { hops, gaps, endpoint: matches[0] }
+    return { hops, notes, gaps, endpoint: matches[0] }
   }
 }

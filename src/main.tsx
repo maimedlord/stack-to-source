@@ -38,7 +38,7 @@ import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService }
 import { SourceViewer, type SourceTarget } from './ui/Source'
 import './style.css'
 import './map/map.css'
-import { journeyMap, pathConnection, CompactJourney, type Jump } from './ui/Journeys'
+import { journeyMap, pathConnection, CompactJourney, useJourneyFilters, type Jump } from './ui/Journeys'
 import './ui/dialogs.css'
 import './ui/journeys.css'
 
@@ -210,6 +210,8 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     return () => media.removeEventListener('change', update)
   }, [])
   const scene = useMemo(() => createScene(model, portrait), [model, portrait])
+  // Keep filters for this project even while compact mode unmounts the sidebar.
+  const journeyFilters = useJourneyFilters(model)
   const [panel, setPanel] = useState<Side>(() => {
     const journey = model.journeys.find((j) => j.id === project.resumeJourney)
     return journey ? { kind: 'journey', journey, index: -1, branch: 0 } : { kind: 'explore' }
@@ -459,6 +461,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           <>
             <div className="small-backdrop" onClick={() => setCollapsed(true)} />
             <Rail
+              filters={journeyFilters}
               location={location}
               model={model}
               collapse={() => setCollapsed(true)}
