@@ -211,7 +211,7 @@ function HighlightedConnection({
   const width = 22 + label.length * 7.25
   const r = guidedRoute(a, b, width, size)
   const box = (p: Rect) => `M${p.x} ${p.y}h${p.w}v${p.h}h-${p.w}Z`
-  const ink = cue.orderOnly ? '#b0caff' : '#77f4d0'
+  const ink = cue.orderOnly ? 'var(--connection, #b0caff)' : 'var(--connection, #77f4d0)'
   const travel = smooth(clamp((cue.progress - 0.09) / 0.82, 0, 1))
   return (
     <g
@@ -223,7 +223,7 @@ function HighlightedConnection({
       <path
         d={box({ x: 0, y: 0, ...size }) + box(a) + box(b)}
         fillRule="evenodd"
-        fill="#030910"
+        fill="var(--map-dim, #030910)"
         fillOpacity=".58"
       />
       {[a, b].map((rect, i) => (
@@ -251,7 +251,7 @@ function HighlightedConnection({
           <path
             d={r.d}
             pathLength="100"
-            stroke="#fff"
+            stroke="var(--bright, #fff)"
             strokeWidth="5"
             strokeDasharray="12 100"
             strokeDashoffset={-88 * travel}
@@ -261,7 +261,7 @@ function HighlightedConnection({
           cx={r.start.x}
           cy={r.start.y}
           r="4.8"
-          fill="#101923"
+          fill="var(--map-label, #101923)"
           stroke="currentColor"
           strokeWidth="2.5"
         />
@@ -277,7 +277,7 @@ function HighlightedConnection({
           transform={`translate(${clamp(r.label.x, width / 2 + 8, size.w - width / 2 - 8)} ${r.label.y})`}
         >
           <rect x={-width / 2} y="-13" width={width} height="26" rx="7" fill="currentColor" />
-          <text className="guided-label" y="4" textAnchor="middle" fill="#0a2521">
+          <text className="guided-label" y="4" textAnchor="middle" fill="var(--on-connection, #0a2521)">
             {label}
           </text>
         </g>
@@ -344,8 +344,9 @@ export function Wires({
           const from = scene.model.items.get(group.from)!,
             to = scene.model.items.get(group.to)!
           const broad = from.kind === 'service' && to.kind === 'service'
-          const role = to.role === 'redis' || to.role === 'postgres' ? to.role : from.role
-          const color = emphasis ? '#62e2be' : colors[role]
+          const role =
+            to.role === 'redis' || to.role === 'postgres' || to.role === 'queue' ? to.role : from.role
+          const color = emphasis ? 'var(--connection, #62e2be)' : colors[role]
           const opacity = broad || selected || emphasis ? 1 : dense ? 0.55 : 0.76
           const w = group.name.length * 6.9 + 19
           const box = { x: r.label.x - w / 2, y: r.label.y - 10, w, h: 20 }
@@ -380,7 +381,13 @@ export function Wires({
                     className="pulse"
                   />
                 )}
-                <circle cx={r.start.x} cy={r.start.y} r={radius} strokeWidth={1.8} fill="#12161d" />
+                <circle
+                  cx={r.start.x}
+                  cy={r.start.y}
+                  r={radius}
+                  strokeWidth={1.8}
+                  fill="var(--map-label, #12161d)"
+                />
                 <g transform={`translate(${r.end.x} ${r.end.y}) rotate(${r.arrow})`}>
                   <path
                     d={broad ? 'M-8 -4 L-1 0 L-8 4' : 'M-6 -3 L-1 0 L-6 3'}
@@ -416,7 +423,7 @@ export function Wires({
                     y={-11}
                     height={22}
                     rx="6"
-                    fill="#11161e"
+                    fill="var(--map-label, #11161e)"
                     stroke="currentColor"
                     strokeOpacity=".32"
                   />

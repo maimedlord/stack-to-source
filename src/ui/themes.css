@@ -1,0 +1,168 @@
+/* The original theme keeps the exact per-component colors as fallbacks.
+   Other presets share semantic surface and text colors throughout the app. */
+:root[data-theme='midnight'] {
+  --chrome: #101827;
+  --raised: #1a2536;
+  --border: #35465d;
+  --line: #29374c;
+  --text: #f1f5fc;
+  --copy: #cfdef0;
+  --sub: #aab9d0;
+  --muted: #96a8c4;
+  --hover: #253449;
+  --grid: #334460;
+  --active-ink: #091e3b;
+  --syntax-keyword: #c7aeff;
+  --syntax-string: #7de6bc;
+}
+:root[data-theme='daylight'] {
+  color-scheme: light;
+  --chrome: #fff;
+  --raised: #f6f8fc;
+  --border: #c2cedc;
+  --line: #d6dee7;
+  --text: #16283b;
+  --copy: #293f58;
+  --sub: #455a70;
+  --muted: #586b81;
+  --hover: #e6eef8;
+  --grid: #bdcfe1;
+  --active-ink: #fff;
+  --warning-ink: #884000;
+  --danger: #aa263b;
+  --info: #165497;
+  --success: #006852;
+  --syntax-comment: #485e6a;
+  --syntax-keyword: #732e99;
+  --syntax-string: #006348;
+  --syntax-number: #833700;
+  --syntax-name: #024d99;
+  --syntax-property: #005966;
+  --syntax-punctuation: #415064;
+  --map-dim: #cfdae7;
+  --find-bg: #ffefb7;
+  --node-dim: saturate(0.55) opacity(0.69);
+  --icon-sky: #1964aa;
+  --icon-yellow: #966500;
+  --icon-orange: #af4b22;
+  --icon-indigo: #594ab8;
+  --icon-green: #007355;
+  --shadow: #1b385818;
+  --shadow-dialog: 0 16px 60px #10233f33, 0 2px 6px #25385612;
+  --scrim: #2e44624d;
+}
+:root[data-theme='dusk'] {
+  --chrome: #281d30;
+  --raised: #382b43;
+  --border: #5b466a;
+  --line: #46364f;
+  --text: #fff4fc;
+  --copy: #ecdcec;
+  --sub: #d6bfd8;
+  --muted: #bfa6c5;
+  --hover: #493754;
+  --grid: #554362;
+  --active-ink: #36172e;
+  --warning-ink: #ffc77c;
+  --info: #a9d8ff;
+  --map-dim: #170c1a;
+  --syntax-keyword: #f9aada;
+  --syntax-string: #ace3c0;
+  --syntax-number: #ffcc89;
+  --syntax-name: #a7d3ff;
+  --syntax-property: #83dbe5;
+  --syntax-comment: #c8afc5;
+  --syntax-punctuation: #d7c2de;
+}
+:root[data-theme='contrast'] {
+  --chrome: #080808;
+  --raised: #181818;
+  --border: #888;
+  --line: #676767;
+  --text: #fff;
+  --copy: #fff;
+  --sub: #ededed;
+  --muted: #d4d4d4;
+  --hover: #313131;
+  --grid: #333;
+  --active-ink: #050505;
+  --info: #8ae6ff;
+  --warning-ink: #ffd088;
+  --danger: #ff998e;
+  --map-dim: #000;
+  --syntax-comment: #c6c6c6;
+  --syntax-keyword: #ff99ec;
+  --syntax-string: #8dffbc;
+  --syntax-number: #ffce7e;
+  --syntax-name: #8feaff;
+  --syntax-property: #d6b5ff;
+  --syntax-punctuation: #eee;
+  --node-dim: none;
+}
+:root[data-theme]:not([data-theme='original']) {
+  --heading: var(--text);
+  --label: var(--copy);
+  --detail: var(--sub);
+  --quiet: var(--muted);
+  --bright: var(--text);
+  --rim: var(--border);
+  --divider: var(--line);
+  --rim-hover: color-mix(in srgb, var(--active) 48%, var(--border));
+  --control: var(--raised);
+  --well: var(--bg);
+  --sheet: var(--panel);
+  --rollover: var(--hover);
+  --map-label: var(--chrome);
+  --node-surface: var(--panel);
+  --code-bg: var(--chrome);
+  --footer: var(--chrome);
+  --floating: color-mix(in srgb, var(--panel) 94%, transparent);
+  --hud: color-mix(in srgb, var(--bg) 78%, transparent);
+  --fade: color-mix(in srgb, var(--bg) 92%, transparent);
+  --translucent: color-mix(in srgb, var(--text) 6%, transparent);
+  --brand: var(--active);
+  --brand-border: color-mix(in srgb, var(--active) 78%, var(--active-ink));
+  --brand-hover: color-mix(in srgb, var(--active) 88%, var(--active-ink));
+  --active-soft: color-mix(in srgb, var(--active) 12%, var(--chrome));
+  --active-rim: color-mix(in srgb, var(--active) 52%, var(--border));
+  --active-hover: color-mix(in srgb, var(--active) 18%, var(--chrome));
+  --active-detail: color-mix(in srgb, var(--active) 35%, var(--copy));
+  --path-icon: var(--active);
+  --code-line: var(--muted);
+}
+:root {
+  --selection-bg: color-mix(in srgb, var(--selection) 15%, var(--panel));
+  --selection-edge: color-mix(in srgb, var(--selection) 60%, var(--border));
+  --selection-glow: color-mix(in srgb, var(--selection) 18%, transparent);
+  --source-bg: color-mix(in srgb, var(--source) 12%, var(--code-bg, var(--bg)));
+}
+:root[data-theme='daylight'] .wordmark img {
+  filter: brightness(0.72) saturate(1.4);
+}
+:root[data-theme='daylight'] .node.service {
+  --stroke: color-mix(in srgb, var(--accent) 62%, var(--border));
+}
+:root[data-theme='contrast'] .node {
+  --stroke: var(--accent);
+  --edge: color-mix(in srgb, var(--accent) 52%, var(--border));
+}
+:root[data-theme='contrast'] .node.service {
+  background: var(--panel);
+}
+:root[data-theme='contrast'] .node.on,
+:root[data-theme='contrast'] .node.file.file-hold {
+  outline: 2px solid var(--selection);
+  outline-offset: -3px;
+}
+:root[data-theme='contrast'] .wire-ink path {
+  stroke-opacity: 1;
+}
+:root[data-theme='contrast'] .wire-ink path:first-child {
+  stroke-width: 2.25;
+}
+:root[data-theme='contrast'] .hop-button.active {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+:root[data-theme='contrast'] .node.service .port {
+  color: var(--text);
+}
