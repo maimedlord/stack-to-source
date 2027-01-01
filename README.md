@@ -14,7 +14,7 @@ Follow **Place order** from Next.js through FastAPI to PostgreSQL. Try adaptive 
 
 [<img src="docs/parcel-harbor.jpg" alt="Watch Stack to Source trace a checkout in Parcel Harbor on YouTube" width="640">](https://youtu.be/2LROQz5KriY)
 
-[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [License](#license)
+[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Contributing](#contributing) · [License](#license)
 
 <!-- /github-only -->
 
@@ -195,6 +195,12 @@ npm run verify
 | Automated checks | `tests/` |
 
 When reporting a problem, use a small reproducible example with invented data. Remove private paths, source code, tokens and credentials from screenshots and reports.
+
+## Contributing
+
+You can report a bug or suggest a feature without signing anything. To contribute code, tests, documentation or artwork, see [how to contribute](https://github.com/maimedlord/stack-to-source/blob/main/CONTRIBUTING.md) and read the [Contributor License Agreement](https://github.com/maimedlord/stack-to-source/blob/main/CLA.md).
+
+Contributors keep ownership and grant Alex Haas permission to commercialize and relicense their contributions, including in paid or closed-source editions, without royalties. Each contributor signs once per agreement. The pull request check verifies the signature and its public receipt. Employer or client rights require separate written authorization. The public license remains version 1.1.
 
 ## About the creator
 
