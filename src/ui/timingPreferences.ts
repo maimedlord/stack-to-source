@@ -13,6 +13,7 @@ export type TimingPreferences = {
   motion: CameraMotion
   read: number
   custom?: JourneyTiming
+  allowGuidedMotion?: boolean
 }
 export const defaults: TimingPreferences = {
   pace: 'default',
@@ -44,6 +45,8 @@ export function loadTimings(storage: Pick<Storage, 'getItem'>): TimingPreference
       pace,
       motion: saved?.motion === 'curved' ? 'curved' : 'straight',
       read: validDuration('read', saved?.read) ? saved.read : defaults.read,
+      // A saved speed by itself is not consent to override reduced motion.
+      ...(saved?.allowGuidedMotion === true ? { allowGuidedMotion: true } : {}),
       ...(valid
         ? { custom: Object.fromEntries(timingKeys.map((k) => [k, custom[k]])) as JourneyTiming }
         : {}),
