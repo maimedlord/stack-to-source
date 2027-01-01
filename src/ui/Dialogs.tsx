@@ -574,6 +574,7 @@ export function Help({ close, model }: Close & { model: Model }) {
           <a href="https://github.com/maimedlord" rel="noopener noreferrer" target="_blank">
             Created by Alex Haas <ArrowUpRight size={13} aria-hidden="true" />
           </a>
+          <a href="mailto:listen_silent@hotmail.com">listen_silent@hotmail.com</a>
           <a
             href="https://github.com/maimedlord/stack-to-source"
             rel="noopener noreferrer"

@@ -2,7 +2,7 @@
 
 **Zoom from an entire software system to a single line of code on one continuous map.**
 
-Created by [Alex Haas (@maimedlord)](https://github.com/maimedlord).
+Created by [Alex Haas (@maimedlord)](https://github.com/maimedlord) · [listen_silent@hotmail.com](mailto:listen_silent@hotmail.com)
 
 Point at a service and scroll to reveal its folders, files, functions and source in place. Follow a request to the database, then zoom back out to see how the code fits into the application. Stack to Source analyzes your files locally.
 
