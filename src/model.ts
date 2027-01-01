@@ -77,6 +77,7 @@ export type Link = {
   label: string
   evidence?: Site
   supporting?: Proof[]
+  condition?: string
   journeyStep?: number
   note?: string
 }

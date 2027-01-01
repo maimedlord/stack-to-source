@@ -1,10 +1,12 @@
 import type { SyntaxNode } from '@lezer/common'
 import type { Item, Proof } from '../model'
 import { argsOf, resolveSymbol, single, testFile, type SourceFile, type Sources } from './source'
+import { parameterSource } from './injection'
 import type { MountCall } from './wiring'
 
 type Type = { cls: Item; refs: Proof[] }
 type Edge = {
+  injected?: boolean
   threaded?: boolean
   file: SourceFile
   node: SyntaxNode
@@ -123,6 +125,33 @@ export function pythonCalls(files: Sources, mounts: MountCall[]) {
           const token = f.read(type).match(/^:\s*["']?([\w.]+)/)?.[1]
           const value = token && instance(f, token, type)
           if (value) bind(owner, name, value)
+          else if (owner.symbolType === 'route') {
+            const dep = parameterSource(files, f, type)
+            if (dep?.provider) {
+              bind(owner, name, dep)
+              if (!dependencies.has(owner.id)) dependencies.set(owner.id, new Map())
+              dependencies.get(owner.id)!.set(name, dep.refs)
+              // Only follow injection as a data source if it supplies the
+              // response itself. Auth middleware alone cannot prove storage.
+              const returned = single(fn.getChild('Body')?.getChildren('ReturnStatement') || [])
+              if (
+                returned &&
+                f.read(returned.lastChild) === name &&
+                !f
+                  .all('AssignStatement')
+                  .some((a) => a.from > fn.from && a.to < returned.from && f.read(a.firstChild) === name)
+              ) {
+                edges.push({
+                  file: f,
+                  node: returned,
+                  from: owner,
+                  target: dep.provider,
+                  refs: dep.refs,
+                  injected: true,
+                })
+              }
+            }
+          }
         }
         const eq = (type || p).nextSibling
         const def = eq?.name === 'AssignOp' ? eq.nextSibling : null

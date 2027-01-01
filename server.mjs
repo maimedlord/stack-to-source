@@ -4,7 +4,7 @@ import { readFile, lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolve, relative, sep, join, basename, extname, isAbsolute } from 'node:path'
 import { parseArgs } from 'node:util'
-import { eligible, skipDir, MAX_COUNT, MAX_FILE, MAX_TOTAL } from './src/analysis/filter.ts'
+import { compareNames, eligible, skipDir, ImportBudget, MAX_DEPTH } from './src/analysis/filter.ts'
 
 const { values: opts } = parseArgs({
   options: {
@@ -78,63 +78,47 @@ try {
 
 // Trusted paths come only from CLI arguments, never from a network request.
 async function scan() {
-  const inputs = [],
-    warnings = []
-  let bytes = 0,
-    skipped = 0
+  const inputs = []
+  const budget = new ImportBudget()
   async function add(abs, path, external = false) {
     if (!eligible(path, external)) return
     try {
       const meta = await lstat(abs)
-      if (
-        !meta.isFile() ||
-        meta.size > MAX_FILE ||
-        bytes + meta.size > MAX_TOTAL ||
-        inputs.length >= MAX_COUNT
-      ) {
-        skipped++
-        return
-      }
+      if (!meta.isFile()) return budget.skip(path)
+      if (!budget.fits(path, meta.size)) return
       const resolved = await realpath(abs)
       if (!external) {
         const rel = relative(folder, resolved)
         if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) {
-          skipped++
-          return
+          return budget.skip(path)
         }
       }
       const buf = await readFile(resolved)
-      if (buf.includes(0) || buf.length > MAX_FILE || bytes + buf.length > MAX_TOTAL) {
-        skipped++
-        return
-      }
+      if (!budget.fits(path, buf.length)) return
+      if (buf.includes(0)) return budget.skip(path)
       inputs.push({ path, text: buf.toString('utf8'), external })
-      bytes += buf.length
+      budget.accept(buf.length)
     } catch {
-      skipped++
+      budget.skip(path)
     }
   }
   async function walk(abs, depth = 0) {
-    if (depth > 48) {
-      skipped++
+    if (depth > MAX_DEPTH) {
+      budget.skip(relative(folder, abs), 'directory depth limit')
       return
     }
     let entries
     try {
       entries = await readdir(abs, { withFileTypes: true })
     } catch {
-      skipped++
+      budget.skip(relative(folder, abs))
       return
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))
+    entries.sort((a, b) => compareNames(a.name, b.name))
     for (const e of entries) {
       if (e.isSymbolicLink()) continue
       const file = join(abs, e.name)
       if (e.isDirectory() && !skipDir(e.name)) {
-        if (bytes >= MAX_TOTAL || inputs.length >= MAX_COUNT) {
-          skipped++
-          continue
-        }
         await walk(file, depth + 1)
       } else if (e.isFile()) await add(file, relative(folder, file).split(sep).join('/'))
     }
@@ -142,7 +126,7 @@ async function scan() {
   for (const [i, extra] of extras.entries())
     await add(extra, 'attached/' + i + '/' + basename(extra), true)
   if (folder) await walk(folder)
-  if (skipped) warnings.push(skipped + ' paths could not be read or exceeded the import limits.')
+  const warnings = budget.warnings()
   if (!inputs.length) throw Error('No supported sources or configurations found in the selected paths.')
   return JSON.stringify({ title: folder ? basename(folder) : 'Services', inputs, warnings })
 }
