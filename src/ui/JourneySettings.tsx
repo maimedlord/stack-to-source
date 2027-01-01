@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { RotateCcw, Settings, X, ChevronDown } from 'lucide-react'
+import { RotateCcw, Settings, X, ChevronDown, Palette, Timer } from 'lucide-react'
+import { AppearanceSettings } from './AppearanceSettings'
 import { seconds, timingControls, timingKeys, type JourneyTiming } from '../map/timing'
 import { useTimingPreferences } from './ZoomSpeed'
 import { TimingPreview } from './TimingPreview'
@@ -56,11 +57,9 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
   )
 }
 
-export function JourneySettings({ close }: { close: () => void }) {
-  const { prefs, options, choose, timing, restore, reduced, available } = useTimingPreferences()
-  const [restored, setRestored] = useState(false)
-  const [levels, setLevels] = useState(1)
-  const choices = prefs.custom ? options : [...options, { id: 'custom', name: 'Custom', rate: '' }]
+type Props = { close: () => void }
+export function SettingsDialog({ close }: Props) {
+  const [appearance, setAppearance] = useState(false)
   return (
     <>
       <div className="dialog-title">
@@ -68,12 +67,36 @@ export function JourneySettings({ close }: { close: () => void }) {
           <div className="settings-overline">
             <Settings size={13} aria-hidden="true" /> Settings
           </div>
-          <h2>Journey timing</h2>
+          <h2>{appearance ? 'Appearance' : 'Journey timing'}</h2>
         </div>
+        <button
+          type="button"
+          className="btn settings-section"
+          onClick={() => setAppearance(!appearance)}
+        >
+          {appearance ? (
+            <Timer size={15} aria-hidden="true" />
+          ) : (
+            <Palette size={15} aria-hidden="true" />
+          )}
+          {appearance ? 'Journey timing' : 'Appearance'}
+        </button>
         <button className="icon-btn" aria-label="Close" onClick={close}>
           <X size={19} />
         </button>
       </div>
+      {appearance ? <AppearanceSettings close={close} /> : <JourneySettings close={close} />}
+    </>
+  )
+}
+
+function JourneySettings({ close }: Props) {
+  const { prefs, options, choose, timing, restore, reduced, available } = useTimingPreferences()
+  const [restored, setRestored] = useState(false)
+  const [levels, setLevels] = useState(1)
+  const choices = prefs.custom ? options : [...options, { id: 'custom', name: 'Custom', rate: '' }]
+  return (
+    <>
       <div className="timing-content" onChange={() => setRestored(false)}>
         <div className="timing-heading">
           <label className="timing-depth">
