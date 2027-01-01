@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   CircleHelp,
+  Settings,
   FileCode2,
   FolderOpen,
   GitBranch,
@@ -31,7 +32,9 @@ import { MAX_COUNT, MAX_TOTAL } from './analysis/filter'
 import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './workspace'
 import { createScene } from './map/layout'
 import type { StepLink } from './map/guided'
-import { ZoomSpeedProvider, useZoomSpeed } from './ui/ZoomSpeed'
+import { GuideSettingsProvider, useGuideSettings } from './ui/ZoomSpeed'
+import { JourneySettings } from './ui/JourneySettings'
+import { usePlayback } from './ui/Playback'
 import { Stage, type MapApi } from './map/Stage'
 import { Rail, type Side } from './ui/Rail'
 import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService } from './ui/Dialogs'
@@ -41,9 +44,10 @@ import './map/map.css'
 import { journeyMap, pathConnection, CompactJourney, useJourneyFilters, type Jump } from './ui/Journeys'
 import './ui/dialogs.css'
 import './ui/journeys.css'
+import './ui/timing.css'
 
 type Modal =
-  | { kind: 'help' | 'open' | 'find' }
+  | { kind: 'help' | 'open' | 'find' | 'settings' }
   | { kind: 'source'; target: SourceTarget }
   | { kind: 'newpath'; from?: string; edit?: Pathway }
   | { kind: 'link'; from: string }
@@ -86,12 +90,14 @@ function TopBar({
   onOpen,
   onSearch,
   onHelp,
+  onSettings,
   choices,
 }: {
   model: Model
   onOpen: () => void
   onSearch: () => void
   onHelp: () => void
+  onSettings: () => void
   choices: { title: string; load: () => void; active: boolean }[]
 }) {
   const [show, setShow] = useState(false)
@@ -176,6 +182,14 @@ function TopBar({
           <span>Open repository</span>
         </button>
         <button
+          className="icon-btn settings-launch"
+          aria-label="Settings"
+          title="Settings · Journey timing"
+          onClick={onSettings}
+        >
+          <Settings size={18} />
+        </button>
+        <button
           className="icon-btn help"
           aria-label="Help and shortcuts"
           title="Help and shortcuts (?)"
@@ -220,7 +234,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   const [selected, setSelected] = useState<string>()
   const [location, setLocation] = useState(rootID)
   const [line, setLine] = useState<{ id: string; n: number }>()
-  const [modal, setModal] = useState<Modal>()
+  const [panelModal, setModal] = useState<Modal>()
   const paths = useMemo(
     () => [...model.paths.filter((p) => !p.inferred), ...notes.paths],
     [model, notes],
@@ -229,9 +243,36 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 840 && panel.kind !== 'journey')
   const [full, setFull] = useState(false)
   const camera = useRef<MapApi>(null)
-  const speed = useZoomSpeed()
+  const { timing, motion, readMs, settingsOpen, openSettings, closeSettings } = useGuideSettings()
+  const modal: Modal | undefined = settingsOpen ? { kind: 'settings' } : panelModal
+  const count =
+    panel.kind === 'journey'
+      ? panel.journey.branches[panel.branch].hops.length
+      : panel.kind === 'path'
+        ? panel.path.steps.length
+        : 0
   const small = () => window.innerWidth < 840
-  const close = () => setModal(undefined)
+  const playback = usePlayback({
+    index: 'index' in panel ? panel.index : -1,
+    count,
+    readMs,
+    blocked: !!modal,
+    go(i) {
+      if (panel.kind === 'journey') followJourney(panel.journey, i, panel.branch)
+      if (panel.kind === 'path') followPath(panel.path, i)
+    },
+    onPlay() {
+      if (small()) setCollapsed(true)
+    },
+  })
+  function expandExplorer() {
+    // On phones the explorer covers the map. Keep it open while the user
+    // checks evidence or changes settings, until they choose to resume.
+    if (small()) playback.pause()
+    setFull(false)
+    setCollapsed(false)
+  }
+  const close = settingsOpen ? closeSettings : () => setModal(undefined)
   function save(n: Notes) {
     setNotes(n)
     try {
@@ -281,10 +322,14 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   function locateEvidence(id: string, n: number, edge?: StepLink) {
     setSelected(id)
     setLine({ id, n })
-    camera.current?.guide(id, n, edge)
+    camera.current?.guide(id, n, edge, selected)
     if (small()) setCollapsed(true)
   }
-  const jump: Jump = (journey, index = -1, branch = 0) => {
+  const jump: Jump = (journey, index, branch) => {
+    playback.stop()
+    followJourney(journey, index, branch)
+  }
+  const followJourney: Jump = (journey, index = -1, branch = 0) => {
     const hop = journey.branches[branch].hops[index]
     setPanel({ kind: 'journey', journey, index, branch })
     const ref = hop?.proof[0]
@@ -302,12 +347,16 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     } else {
       setSelected(undefined)
       setLine(undefined)
-      camera.current?.guide(rootID)
+      camera.current?.guide(rootID, undefined, undefined, selected)
       setCollapsed(false)
       setFull(false)
     }
   }
   function showPath(path: Pathway, index = -1) {
+    playback.stop()
+    followPath(path, index)
+  }
+  function followPath(path: Pathway, index: number) {
     setPanel({ kind: 'path', path, index })
     setLine(undefined)
     const step = path.steps[index]
@@ -325,9 +374,9 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               path.steps[Math.max(index, panel.index)],
             )
           : undefined
-      camera.current?.guide(step, undefined, edge)
+      camera.current?.guide(step, undefined, edge, selected)
       if (small()) setCollapsed(true)
-    } else camera.current?.guide(rootID)
+    } else camera.current?.guide(rootID, undefined, undefined, selected)
   }
   const openDialog = () => setModal({ kind: 'open' })
   const openHelp = () => setModal({ kind: 'help' })
@@ -432,19 +481,21 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     [model],
   )
   const modalLabel =
-    modal?.kind === 'help'
-      ? 'Help and shortcuts'
-      : modal?.kind === 'open'
-        ? 'Open repository'
-        : modal?.kind === 'source'
-          ? 'Source viewer'
-          : modal?.kind === 'newpath'
-            ? 'Feature path'
-            : modal?.kind === 'link'
-              ? 'New connection'
-              : modal?.kind === 'service'
-                ? 'Map service'
-                : 'Search'
+    modal?.kind === 'settings'
+      ? 'Settings'
+      : modal?.kind === 'help'
+        ? 'Help and shortcuts'
+        : modal?.kind === 'open'
+          ? 'Open repository'
+          : modal?.kind === 'source'
+            ? 'Source viewer'
+            : modal?.kind === 'newpath'
+              ? 'Feature path'
+              : modal?.kind === 'link'
+                ? 'New connection'
+                : modal?.kind === 'service'
+                  ? 'Map service'
+                  : 'Search'
   return (
     <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')}>
       {!full && (
@@ -454,6 +505,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           onOpen={openDialog}
           onSearch={openFinder}
           onHelp={openHelp}
+          onSettings={openSettings}
         />
       )}
       <div className="app-content">
@@ -461,6 +513,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           <>
             <div className="small-backdrop" onClick={() => setCollapsed(true)} />
             <Rail
+              playback={playback}
               filters={journeyFilters}
               location={location}
               model={model}
@@ -476,7 +529,10 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               showPath={showPath}
               jump={jump}
               links={links}
-              attach={() => attach(panel.kind === 'journey' ? panel.journey.id : undefined)}
+              attach={() => {
+                playback.pause()
+                attach(panel.kind === 'journey' ? panel.journey.id : undefined)
+              }}
               newPath={(from, edit) => setModal({ kind: 'newpath', from, edit })}
               removePath={(path) => {
                 save({ ...notes, paths: notes.paths.filter((p) => p.id !== path.id) })
@@ -493,7 +549,13 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
         )}
         <Stage
           ref={camera}
-          speed={speed}
+          guideOptions={{
+            timing,
+            motion,
+            paused: playback.state === 'paused' || settingsOpen,
+            onMoving: playback.setMoving,
+            onManual: playback.stop,
+          }}
           location={setLocation}
           scene={scene}
           selected={selected}
@@ -515,24 +577,19 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           choose={go}
           clear={clear}
           collapsed={isHidden}
-          expand={() => {
-            setFull(false)
-            setCollapsed(false)
-          }}
+          expand={expandExplorer}
           full={full}
           toggleFull={() => setFull(!full)}
         />
         {isHidden && (panel.kind === 'journey' || panel.kind === 'path') && (
           <CompactJourney
+            playback={playback}
             view={panel}
             model={model}
             showPath={showPath}
             jump={jump}
             read={read}
-            expand={() => {
-              setFull(false)
-              setCollapsed(false)
-            }}
+            expand={expandExplorer}
           />
         )}
       </div>
@@ -600,6 +657,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               onClose={close}
               locate={(id, n) => {
                 if (panel.kind === 'journey' && n) {
+                  playback.stop()
                   locateEvidence(id, n)
                   return
                 }
@@ -638,6 +696,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               }
             />
           )}
+          {modal.kind === 'settings' && <JourneySettings close={close} />}
           {modal.kind === 'help' && <Help close={close} model={model} />}
           {modal.kind === 'newpath' && (
             <CreatePath
@@ -826,7 +885,7 @@ function App() {
   )
 }
 createRoot(document.getElementById('root')!).render(
-  <ZoomSpeedProvider>
+  <GuideSettingsProvider>
     <App />
-  </ZoomSpeedProvider>,
+  </GuideSettingsProvider>,
 )

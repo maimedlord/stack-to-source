@@ -1,31 +1,42 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Gauge, ChevronDown } from 'lucide-react'
-import { zoomSpeeds, type ZoomSpeed } from '../map/guided'
+import {
+  moveTime,
+  presets,
+  seconds,
+  validDuration,
+  type Pace,
+  type JourneyTiming,
+  type Preset,
+} from '../map/timing'
+import {
+  currentTiming,
+  defaults,
+  loadTimings,
+  storeTimings,
+  type TimingPreferences,
+} from './timingPreferences'
 
-const storageKey = 'stack-to-source/zoom-speed'
-const options = Object.entries(zoomSpeeds).map(([id, ms]) => ({
-  id,
-  name: id[0].toUpperCase() + id.slice(1),
-  duration: ms ? ms / 1000 + ' s' : 'No animation',
-}))
-const preference = createContext<{
-  speed: ZoomSpeed
-  reduced: boolean
-  change: (speed: ZoomSpeed) => void
-}>({ speed: 'normal', reduced: false, change: () => {} })
-
-function savedSpeed(): ZoomSpeed {
-  try {
-    const speed = localStorage.getItem(storageKey)
-    if (speed && Object.hasOwn(zoomSpeeds, speed)) return speed as ZoomSpeed
-  } catch {
-    // Browser storage may be disabled.
-  }
-  return 'normal'
+const names: Record<Pace, string> = {
+  default: 'Default',
+  instant: 'Instant',
+  fast: 'Fast',
+  normal: 'Normal',
+  slow: 'Slow',
+  presentation: 'Presentation',
+  custom: 'Custom',
 }
 
-export function ZoomSpeedProvider({ children }: { children: ReactNode }) {
-  const [speed, setSpeed] = useState(savedSpeed)
+function usePreferences() {
+  const [available, setAvailable] = useState(true)
+  const [prefs, setPrefs] = useState<TimingPreferences>(() => {
+    try {
+      return loadTimings(localStorage)
+    } catch {
+      return defaults
+    }
+  })
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [media] = useState(() => matchMedia('(prefers-reduced-motion: reduce)'))
   const [reduced, setReduced] = useState(media.matches)
   useEffect(() => {
@@ -33,49 +44,183 @@ export function ZoomSpeedProvider({ children }: { children: ReactNode }) {
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
   }, [media])
-  function change(next: ZoomSpeed) {
-    setSpeed(next)
-    try {
-      localStorage.setItem(storageKey, next)
-    } catch {
-      // Keep the choice for this tab, including when switching projects.
+  const timing = useMemo(() => currentTiming(prefs), [prefs])
+  function save(next: TimingPreferences) {
+    setPrefs(next)
+    setAvailable(storeTimings(next))
+  }
+  function choose(value: string, fromSettings = false) {
+    if (value === 'settings') setSettingsOpen(true)
+    else if (value === 'custom' && prefs.custom)
+      save({ ...prefs, pace: 'custom', read: prefs.custom.read })
+    else if (Object.hasOwn(presets, value)) {
+      save({ ...prefs, pace: value as Preset, read: fromSettings ? defaults.read : prefs.read })
     }
   }
-  return <preference.Provider value={{ speed, reduced, change }}>{children}</preference.Provider>
+  function adjust(key: keyof JourneyTiming, value: number) {
+    if (!validDuration(key, value)) return
+    const custom = { ...timing, [key]: value }
+    save({ ...prefs, pace: 'custom', read: custom.read, custom })
+  }
+  function setReading(value: string) {
+    const read = Number(value) * 1000
+    if (!validDuration('read', read)) return
+    if (prefs.pace === 'custom') adjust('read', read)
+    else save({ ...prefs, read })
+  }
+  function setMotion(value: string) {
+    if (value === 'straight' || value === 'curved') save({ ...prefs, motion: value })
+  }
+  const options = (Object.keys(presets) as Pace[]).concat(prefs.custom ? ['custom'] : []).map((id) => {
+    const ms = moveTime(id === 'custom' ? prefs.custom! : presets[id])
+    return { id, name: names[id], duration: ms ? seconds(ms) : 'No animation' }
+  })
+  return {
+    prefs,
+    timing,
+    options,
+    choose,
+    adjust,
+    setReading,
+    setMotion,
+    restore: () => save({ ...defaults, motion: prefs.motion }),
+    reduced,
+    available,
+    settingsOpen,
+    openSettings: () => setSettingsOpen(true),
+    closeSettings: () => setSettingsOpen(false),
+  }
 }
 
-export function useZoomSpeed() {
-  const { speed, reduced } = useContext(preference)
-  return reduced ? 'instant' : speed
+const GuideContext = createContext<ReturnType<typeof usePreferences> | null>(null)
+
+export function GuideSettingsProvider({ children }: { children: ReactNode }) {
+  const settings = usePreferences()
+  return <GuideContext.Provider value={settings}>{children}</GuideContext.Provider>
+}
+export function useTimingPreferences() {
+  return useContext(GuideContext)!
+}
+export function useGuideSettings() {
+  const { prefs, timing, reduced, settingsOpen, openSettings, closeSettings } = useTimingPreferences()
+  return {
+    timing: reduced ? presets.instant : timing,
+    motion: prefs.motion,
+    readMs: timing.read,
+    settingsOpen,
+    openSettings,
+    closeSettings,
+  }
+}
+
+function Setting({
+  name,
+  hint,
+  value,
+  label,
+  change,
+  compact,
+  children,
+}: {
+  name: string
+  hint: string
+  value: string
+  label: string
+  change: (value: string) => void
+  compact?: boolean
+  children: ReactNode
+}) {
+  return (
+    <label className={'zoom-speed' + (compact ? ' compact-speed' : '')} title={hint}>
+      {compact ? (
+        <Gauge size={16} aria-hidden="true" />
+      ) : (
+        <>
+          <span>{name}</span>
+          <span className="speed-value">
+            {label}
+            <ChevronDown size={12} aria-hidden="true" />
+          </span>
+        </>
+      )}
+      <select
+        aria-label={name}
+        aria-description={hint}
+        value={value}
+        onChange={(e) => change(e.currentTarget.value)}
+      >
+        {children}
+      </select>
+    </label>
+  )
 }
 
 export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
-  const { speed, reduced, change } = useContext(preference)
-  const selected = options.find((o) => o.id === speed)!
+  const {
+    prefs: { pace: speed },
+    reduced,
+    choose,
+    options: speeds,
+  } = useTimingPreferences()
+  const selected = speeds.find((o) => o.id === speed)!
   const hint = reduced
     ? 'Reduced motion is on. Guided zooms are instant.'
     : 'Zoom speed · ' + selected.name + ' · ' + selected.duration
   return (
-    <label className={'zoom-speed' + (compact ? ' compact-speed' : '')} title={hint}>
-      <Gauge size={compact ? 16 : 15} aria-hidden="true" />
-      {!compact && <span>Zoom speed</span>}
-      <span className="speed-value">
-        {!compact && selected.name}
-        {!compact && <ChevronDown size={13} aria-hidden="true" />}
-      </span>
-      <select
-        aria-label="Zoom speed"
-        aria-description={hint}
-        value={speed}
-        onChange={(e) => change(e.currentTarget.value as ZoomSpeed)}
+    <Setting
+      name="Zoom speed"
+      hint={hint}
+      label={selected.name}
+      value={speed}
+      change={choose}
+      compact={compact}
+    >
+      {speeds.map(({ id, name, duration }) => (
+        <option key={id} value={id}>
+          {name} · {duration}
+        </option>
+      ))}
+      <option value="settings">Customize timings…</option>
+    </Setting>
+  )
+}
+
+export function GuideSettings() {
+  const {
+    prefs: { motion, read },
+    setMotion,
+    setReading,
+    reduced,
+  } = useTimingPreferences()
+  const reading = String(read / 1000)
+  const readTimes = Array.from(new Set([1, 2, 4, 6, read / 1000])).sort((a, b) => a - b)
+  return (
+    <div className="guide-settings" role="group" aria-label="Playback settings">
+      <Setting
+        name="Camera"
+        hint="Straight keeps each step centered during zoom. Curved pans while zooming. Applies to the next move."
+        label={motion === 'straight' ? 'Straight' : 'Curved'}
+        value={motion}
+        change={setMotion}
       >
-        {options.map(({ id, name, duration }) => (
-          <option key={id} value={id}>
-            {name} · {duration}
+        <option value="straight">Straight</option>
+        <option value="curved">Curved</option>
+      </Setting>
+      <ZoomSpeedPicker />
+      <Setting
+        name="Read time"
+        hint="Time at each step after the camera arrives during playback"
+        label={reading + ' s'}
+        value={reading}
+        change={setReading}
+      >
+        {readTimes.map((n) => (
+          <option key={n} value={n}>
+            {n} s
           </option>
         ))}
-      </select>
-      {reduced && !compact && <small>Reduced motion is on. Zooms are instant.</small>}
-    </label>
+      </Setting>
+      {reduced && <small>Reduced motion is on. Zooms are instant.</small>}
+    </div>
   )
 }

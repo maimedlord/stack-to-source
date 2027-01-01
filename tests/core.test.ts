@@ -6,7 +6,8 @@ import { analyzeFile } from '../src/analysis/parse'
 import { eligible } from '../src/analysis/filter'
 import { at, bounds, createScene, focus, home, middle, sheet, transform, world } from '../src/map/layout'
 import { interpolate } from '../src/map/useCamera'
-import { guidedFrame, moveDuration, planMove } from '../src/map/guided'
+import { guidedFrame, timeMove, planMove, retime } from '../src/map/guided'
+import { defaultTiming, presets, moveTime, phaseAt } from '../src/map/timing'
 import { fileID, symbolID, serviceID } from '../src/model'
 const root = 'examples/marketplace/'
 const inputs = readdirSync(root, { recursive: true, withFileTypes: true })
@@ -61,16 +62,190 @@ test('guided moves hold both services in frame, then return to the exact target'
       const rect = transform(bounds(scene, id), view)
       assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= s.w && rect.y + rect.h <= s.h)
     }
-    assert.deepEqual(guidedFrame(a, b, plan, 0).from, a)
+    const track = timeMove(plan, presets.normal)
+    assert.deepEqual(guidedFrame(track, 0).from, a)
     for (const t of [0.35, 0.5, 0.65]) {
-      const frame = guidedFrame(a, b, plan, t)
+      const frame = guidedFrame(track, t * track.duration)
       assert.equal(frame.cue?.label, 'HTTP')
       assert.deepEqual(frame.from, view)
       assert.deepEqual(frame.to, view)
     }
-    assert.deepEqual(guidedFrame(a, b, plan, 1).to, b)
-    assert.equal(guidedFrame(a, b, plan, 1).cue, undefined)
-    assert.equal(moveDuration(plan, 'normal'), 1500)
+    assert.deepEqual(guidedFrame(track, track.duration).to, b)
+    assert.equal(guidedFrame(track, track.duration).cue, undefined)
+    assert.equal(timeMove(plan, presets.normal).duration, 1500)
+  }
+})
+test('straight zooms hold the center and all sideways travel stays at a single scale', () => {
+  for (const size of [
+    { w: 1024, h: 680 },
+    { w: 390, h: 754 },
+    { w: 568, h: 277 },
+  ]) {
+    const scene = createScene(demo, size.w < 600)
+    const link = {
+      from: symbolID('web/pages/Cart.tsx', 'checkout'),
+      to: fileID('nginx/nginx.conf'),
+      label: 'HTTP',
+    }
+    const a = focus(scene, link.from, size, 8)
+    const b = focus(scene, link.to, size, 12)
+    const overview = home(scene, size)
+    const mid = { x: size.w / 2, y: size.h / 2 }
+    for (const [from, to, edge] of [
+      [a, b, link],
+      [b, a, link],
+      [a, b],
+      [overview, a],
+      [b, overview],
+      [a, { ...a, x: a.x + 55 }],
+      [a, a],
+    ] as const) {
+      const plan = planMove(scene, size, from, to, edge)
+      assert.ok(plan.straight)
+      const track = timeMove(plan, presets.normal)
+      const z = plan.scale
+      const source = world(from, mid)
+      const target = world(to, mid)
+      const distance = (p: typeof mid, q: typeof mid) => Math.hypot(q.x - p.x, q.y - p.y)
+      let previous = 0
+      let panned = false
+      for (let i = 0; i <= 200; i++) {
+        const frame = guidedFrame(track, (track.duration * i) / 200)
+        const view = interpolate(frame.from, frame.to, frame.amount, size, false)
+        assert.ok(Number.isFinite(view.x + view.y + view.z))
+        if (!edge) assert.equal(frame.cue, undefined)
+        const point = world(view, mid)
+        // Total distance equals the straight line. Never pan backwards.
+        const traveled = distance(source, point)
+        assert.ok(Math.abs(traveled + distance(point, target) - distance(source, target)) * z < 1e-6)
+        assert.ok(traveled >= previous - 1e-6)
+        previous = traveled
+        if (Math.abs(view.z - z) < 1e-9) {
+          panned = true
+        } else {
+          const anchor = world(panned ? to : from, mid)
+          assert.ok(Math.hypot(anchor.x - point.x, anchor.y - point.y) * view.z < 1e-6)
+        }
+      }
+      assert.ok(panned)
+    }
+    const curved = planMove(scene, size, a, b, link, 'curved')
+    assert.equal(curved.straight, false)
+    const track = timeMove(curved, presets.normal)
+    assert.deepEqual(guidedFrame(track, track.duration * 0.1).to, curved.context!.view)
+    assert.equal(guidedFrame(track, track.duration * 0.5).cue?.label, 'HTTP')
+    assert.deepEqual(guidedFrame(track, track.duration * 0.9).from, curved.context!.view)
+  }
+})
+test('default and custom durations hold the real files without losing the selected line', () => {
+  const scene = createScene(demo)
+  const size = { w: 1040, h: 670 }
+  const from = symbolID('api/routes/checkout.py', 'checkout')
+  const to = symbolID('api/services/inventory.py', 'reserve_stock')
+  const link = { from, to, label: 'Call' }
+  const a = focus(scene, from, size, 19)
+  const b = focus(scene, to, size, 1)
+  const plan = planMove(scene, size, a, b, link)
+  const normal = timeMove(plan, defaultTiming)
+  assert.equal(normal.duration, 3500)
+  assert.equal(defaultTiming.read, 2000)
+  const holds = normal.segments.filter((s) => s.file)
+  assert.deepEqual(
+    holds.map((s) => [s.file, s.ms]),
+    [
+      [fileID('api/routes/checkout.py'), 400],
+      [fileID('api/services/inventory.py'), 400],
+    ],
+  )
+  for (const hold of holds) {
+    assert.deepEqual(hold.from, hold.to)
+    const box = transform(bounds(scene, hold.file!), hold.to)
+    assert.ok(
+      box.w >= 150 &&
+        box.h > 20 &&
+        box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.w <= size.w &&
+        box.y + box.h <= size.h,
+    )
+  }
+  const cue = normal.segments.find((s) => s.edge)
+  assert.equal(cue?.ms, 600)
+  assert.equal(guidedFrame(normal, 1750).cue?.progress, 0.5)
+  assert.equal(guidedFrame(normal, 3500).to, b)
+  const t = { zoomOut: 1200, hold: 650, pan: 840, connection: 400, zoomIn: 550, read: 3000 }
+  for (const motion of ['straight', 'curved'] as const) {
+    const next = timeMove(planMove(scene, size, b, a, link, motion, to, from), t)
+    assert.equal(next.duration, moveTime(t))
+    assert.deepEqual(
+      next.segments.filter((s) => s.file).map((s) => s.file),
+      holds.map((s) => s.file).reverse(),
+    )
+    const midway = retime(normal, next, 1750)
+    assert.equal(guidedFrame(next, midway).cue?.progress, 0.5)
+    assert.equal(guidedFrame(next, next.duration).to, a)
+  }
+  const jump = timeMove(planMove(scene, size, a, b, undefined, 'straight', from, to), t)
+  assert.equal(
+    jump.segments.some((s) => s.edge),
+    false,
+  )
+  assert.equal(jump.duration, moveTime(t) - t.connection)
+  for (const motion of ['straight', 'curved'] as const) {
+    const noLink = planMove(scene, size, a, b, undefined, motion, from, to)
+    const noHolds = timeMove(noLink, { ...t, hold: 0 })
+    assert.equal(noHolds.duration, t.zoomOut + t.pan + t.zoomIn)
+    assert.ok(noHolds.segments.every((s) => !s.file && !s.edge))
+  }
+  const stationary = timeMove(planMove(scene, size, a, a, link), t)
+  assert.equal(stationary.duration, 0)
+})
+
+test('deep zoom holds keep the same anchor, pan at a fixed scale, and skip zero-length phases', () => {
+  const scene = createScene(demo)
+  const size = { w: 1008, h: 650 }
+  const mid = { x: size.w / 2, y: size.h / 2 }
+  const from = symbolID('web/pages/Cart.tsx', 'checkout')
+  const to = fileID('nginx/nginx.conf')
+  const first = focus(scene, from, size, 8)
+  const last = focus(scene, to, size, 12)
+  const plan = planMove(scene, size, first, last, { from, to, label: 'HTTP' })
+  const track = timeMove(plan, defaultTiming)
+  assert.equal(track.duration, 3500)
+  assert.ok(track.segments.some((s) => s.kind === 'leaveFile'))
+  const sum = (keys: string[]) =>
+    track.segments.filter((s) => keys.includes(s.kind)).reduce((total, s) => total + s.ms, 0)
+  assert.equal(sum(['zoomOut', 'leaveFile']), 800)
+  assert.equal(sum(['approachFile', 'zoomIn']), 800)
+  assert.equal(sum(['panOut', 'panIn']), 500)
+  for (const segment of track.segments) {
+    if (segment.from.z === segment.to.z) continue
+    const a = world(segment.from, mid),
+      b = world(segment.to, mid)
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6)
+  }
+  for (const mask of Array.from({ length: 32 }, (_, i) => i)) {
+    const t = {
+      zoomOut: mask & 1 ? 800 : 0,
+      zoomIn: mask & 2 ? 1200 : 0,
+      pan: mask & 4 ? 380 : 0,
+      hold: mask & 8 ? 250 : 0,
+      connection: mask & 16 ? 350 : 0,
+    }
+    const next = timeMove(plan, t)
+    assert.equal(next.duration, moveTime(t))
+    assert.equal(
+      next.segments.every((s) => s.ms > 0),
+      true,
+    )
+    assert.equal(!!next.segments.find((s) => s.file), !!t.hold)
+    assert.equal(!!next.segments.find((s) => s.edge), !!t.connection)
+    assert.equal(guidedFrame(next, next.duration).to, last)
+    for (let ms = 0; ms < next.duration; ms += 29) {
+      const current = phaseAt(next.segments, ms)!
+      assert.ok(current.progress >= 0 && current.progress <= 1)
+      assert.ok(Number.isFinite(guidedFrame(next, ms).amount))
+    }
   }
 })
 test('short moves have no detour and identical camera positions incur no delay', () => {
@@ -78,11 +253,11 @@ test('short moves have no detour and identical camera positions incur no delay',
     scene = createScene(demo)
   const a = focus(scene, fileID('api/services/inventory.py'), s, 1)
   const stationary = planMove(scene, s, a, a)
-  assert.equal(moveDuration(stationary, 'presentation'), 0)
+  assert.equal(timeMove(stationary, presets.presentation).duration, 0)
   const near = planMove(scene, s, a, { ...a, y: a.y + 40 })
-  assert.ok(moveDuration(near, 'presentation') < 500)
-  assert.ok(moveDuration(near, 'fast') < moveDuration(near, 'slow'))
-  assert.equal(moveDuration(near, 'instant'), 0)
+  assert.ok(timeMove(near, presets.presentation).duration < 500)
+  assert.ok(timeMove(near, presets.fast).duration < timeMove(near, presets.slow).duration)
+  assert.equal(timeMove(near, presets.instant).duration, 0)
   const from = symbolID('web/pages/Cart.tsx', 'Cart'),
     to = symbolID('web/pages/Cart.tsx', 'checkout')
   const local = planMove(scene, s, focus(scene, from, s, 18), focus(scene, to, s, 8), {
@@ -91,7 +266,9 @@ test('short moves have no detour and identical camera positions incur no delay',
     label: 'HTTP',
   })
   assert.equal(local.context, undefined)
-  assert.ok(moveDuration(local, 'presentation') < 1500)
+  const noHolds = { ...defaultTiming, connection: 0, hold: 0 }
+  assert.deepEqual(timeMove(local, defaultTiming), timeMove(local, noHolds))
+  assert.ok(timeMove(local, presets.presentation).duration < 1500)
 })
 test('one continuous, reversible, cursor-anchored camera at every animation frame', () => {
   const scene = createScene(demo)

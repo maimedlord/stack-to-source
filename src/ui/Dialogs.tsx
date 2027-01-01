@@ -534,9 +534,20 @@ export function Help({ close, model }: Close & { model: Model }) {
           evidence. The map uses files and records no live traffic.
         </p>
         <p>
-          In a request journey or feature path, choose <b>Zoom speed</b> by the step arrows.
-          <b> Presentation</b> gives you time to see each connection. Choose <b>Instant</b> to jump
-          straight to the next step. The gauge icon opens the same menu in compact view.
+          Choose <b>Start journey</b> to step through the request yourself or <b>Play journey</b> to
+          follow it automatically. Pause on a connection or open a source reference, then resume when
+          ready. The same controls work in feature paths.
+        </p>
+        <p>
+          The <b>Straight</b> camera keeps each step centered while zooming. Choose <b>Curved</b> for the
+          original motion. <b>Zoom speed</b> sets the travel time and <b>Read time</b> sets how long
+          playback waits after each arrival. Tap the compact step title for all three settings.
+        </p>
+        <p>
+          Open <b>Settings → Journey timing</b> to preview a move. Increase <b>Hold per file</b> to see
+          each file among its neighbors. Edits save automatically as <b>Custom</b> in this browser.
+          <b> Restore defaults</b> clears those edits and returns to 3.5 seconds per full move plus 2
+          seconds to read the code.
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.

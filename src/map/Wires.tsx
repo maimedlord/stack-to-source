@@ -160,7 +160,9 @@ function guidedRoute(a: Rect, b: Rect, width: number, size: Size): Route {
   if (r.length >= (across ? width + 24 : 52)) return r
   if (across) {
     const top = Math.min(a.y, b.y)
-    const above = top > (size.h > size.w && size.w < 640 ? 156 : 90) || Math.abs(a.h - b.h) > 90
+    // The label extends 45px above the tiles. Keep it below the compact
+    // playback controls even when the two tiles differ greatly in height.
+    const above = top > (size.w < 550 ? 156 : 100)
     const start = { x: A.x, y: a.y + (above ? 0 : a.h) }
     const end = { x: B.x, y: b.y + (above ? 0 : b.h) }
     const y = above ? top - 32 : Math.max(start.y, end.y) + 32
