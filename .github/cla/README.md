@@ -20,7 +20,7 @@ Preserve Git history and back up the repository. To verify a historical agreemen
 
 The public repository requires a pull request against `main`, an up-to-date branch and a passing **Stack to Source CLA** check from GitHub Actions. There is no self-review requirement for a solo maintainer. Keep force pushes and deletion blocked. Do not enable a bypass for routine work.
 
-[The workflow](../workflows/cla.yml) reads the checker from the protected base SHA. It never checks out or runs the proposed code. The inspection job can only read contents and pull requests. A separate reporting job can only publish checks. Neither job can change files or post comments. There is no personal access token, external signing app or private paperwork in the workflow.
+A [pull request notification](../workflows/contribution.yml) runs with no repository permissions. [The verifier](../workflows/cla.yml) resolves the current PR through GitHub and reads the checker from the protected base SHA. It never checks out or runs the proposed code. The inspection job can only read contents and pull requests. A separate reporting job can only publish checks. Neither job can change files or post comments. There is no personal access token, external signing app or private paperwork in the workflow.
 
 To recheck an open request, post `/cla-check` or use **Actions → Contributor agreements → Run workflow** on `main` with the PR number. Look for the check on the latest **head SHA**, not just the processing job. Fix unlinked authors, incomplete results and stale branches before retrying. If you move the repository or change the project owner, review the pinned repository and account IDs, agreement, signing links and rules.
 

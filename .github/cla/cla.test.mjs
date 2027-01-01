@@ -11,6 +11,7 @@ import {
   organization,
   personal,
   receipt,
+  resolveRequest,
   recordPath,
   records,
 } from './cla.mjs'
@@ -285,6 +286,38 @@ test('workflow separates read-only inspection and reporting, and never checks ou
     raw,
     /actions\/checkout|contents: write|pull-requests: write|issues: write|secrets\./,
   )
-  assert.ok(wf.on.pull_request_target.types.includes('synchronize'))
+  const notification = parse(readFileSync('.github/workflows/contribution.yml', 'utf8'))
+  assert.deepEqual(notification.permissions, {})
+  assert.ok(notification.on.pull_request.types.includes('synchronize'))
+  assert.deepEqual(wf.on.workflow_run.workflows, [notification.name])
+  assert.ok(wf.on.workflow_run.types.includes('completed'))
+  assert.ok(!wf.on.pull_request_target)
   assert.ok(wf.on.issue_comment.types.includes('created'))
+})
+
+test('fork notifications resolve to the live PR through GitHub and ignore embedded PR numbers', async () => {
+  const repository = { id: 1519791584, full_name: project }
+  const workflow_run = { event: 'pull_request', head_sha: sha, pull_requests: [] }
+  const event = { repository, workflow_run }
+  const request = async (url) => {
+    assert.equal(url, '/commits/' + sha + '/pulls?per_page=100')
+    return [pr, { ...pr, number: 2, state: 'closed' }]
+  }
+  assert.equal(await resolveRequest(event, request), 42)
+  assert.equal(
+    await resolveRequest(
+      { ...event, workflow_run: { ...workflow_run, pull_requests: [{ number: 9 }] } },
+      request,
+    ),
+    42,
+  )
+  assert.equal(await resolveRequest(event, async () => [{ ...pr, head: { sha: baseSha } }]), undefined)
+  assert.equal(await resolveRequest(event, async () => []), undefined)
+  await assert.rejects(resolveRequest(event, async () => [pr, pr]))
+  await assert.rejects(
+    resolveRequest({ ...event, workflow_run: { ...workflow_run, event: 'push' } }, request),
+  )
+  await assert.rejects(resolveRequest({ ...event, repository: { ...repository, id: 12 } }, request))
+  assert.equal(await resolveRequest({ repository, issue: { number: 42, pull_request: {} } }), 42)
+  assert.equal(await resolveRequest({ repository, inputs: { pull_request: '42' } }), 42)
 })
