@@ -324,11 +324,30 @@ export async function inspect(number, trustedSha, request = github) {
   }
 }
 
+// A fork's workflow_run payload can omit pull_requests. Resolve the head
+// through GitHub's own association, without accepting a PR number, artifacts
+// or a result from the untrusted job. Ignore superseded and closed requests.
+export async function resolveRequest(event, request = github) {
+  ensure(event.repository?.full_name === repo && event.repository.id === 1519791584)
+  const run = event.workflow_run
+  if (!run) return Number(event.issue?.pull_request ? event.issue.number : event.inputs?.pull_request)
+  ensure(run.event === 'pull_request' && oid.test(run.head_sha))
+  const pulls = await request('/commits/' + run.head_sha + '/pulls?per_page=100')
+  const matching = pulls.filter(
+    (pr) =>
+      pr.state === 'open' &&
+      pr.base.repo.full_name === repo &&
+      pr.base.ref === 'main' &&
+      pr.head.sha === run.head_sha,
+  )
+  ensure(matching.length <= 1 && pulls.length < 100)
+  return matching[0]?.number
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'))
-  ensure(event.repository?.full_name === repo && event.repository.id === 1519791584)
-  const number = Number(event.pull_request?.number ?? event.issue?.number ?? event.inputs?.pull_request)
-  const report = await inspect(number, process.env.GITHUB_SHA)
+  const number = await resolveRequest(event)
+  const report = number && (await inspect(number, process.env.GITHUB_SHA))
   if (report) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, report.output.summary + '\n')
     await appendFile(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n')

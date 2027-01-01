@@ -1,9 +1,9 @@
 name: Contributor agreements
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [Contribution update]
+    types: [completed]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions: {}
 
 # Re-read all current evidence in sequence so older checks cannot finish last.
 concurrency:
-  group: cla-pr-${{ github.event.pull_request.number || github.event.issue.number || inputs.pull_request || github.run_id }}
+  group: stack-to-source-cla-reviews
   queue: max
 
 jobs:
@@ -27,6 +27,7 @@ jobs:
       github.repository == 'maimedlord/stack-to-source' &&
       github.repository_id == '1519791584' &&
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request') &&
       (github.event_name != 'issue_comment' ||
         (github.event.issue.pull_request && github.event.issue.state == 'open' &&
           (github.event.action != 'created' ||
