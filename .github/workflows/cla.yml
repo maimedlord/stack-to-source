@@ -1,0 +1,72 @@
+name: Contributor agreements
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open pull request number to recheck
+        required: true
+        type: string
+
+permissions: {}
+
+# Re-read all current evidence in sequence so older checks cannot finish last.
+concurrency:
+  group: cla-pr-${{ github.event.pull_request.number || github.event.issue.number || inputs.pull_request || github.run_id }}
+  queue: max
+
+jobs:
+  inspect:
+    name: Read public contribution evidence
+    if: >-
+      github.repository == 'maimedlord/stack-to-source' &&
+      github.repository_id == '1519791584' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' ||
+        (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+          (github.event.action != 'created' ||
+           startsWith(github.event.comment.body, 'I have read and agree to the Stack to Source CLA ') ||
+           startsWith(github.event.comment.body, '/cla-'))))
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+    steps:
+      # Read only the protected main revision. No checkout, dependencies, cache,
+      # artifacts, shell interpolation of event data or execution of PR code.
+      - name: Evaluate the agreement
+        id: check
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/cla/cla.mjs?ref=$GITHUB_SHA" > cla.mjs
+          node cla.mjs
+
+  report:
+    name: Report the merge decision
+    needs: inspect
+    if: needs.inspect.outputs.report != ''
+    permissions:
+      checks: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      # This job can only publish a check. It cannot modify files or comments.
+      - name: Publish the required check on the reviewed revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.inspect.outputs.report }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$REPORT" | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent

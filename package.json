@@ -17,7 +17,7 @@
     "dev": "vite --host 127.0.0.1 --port 5175 --strictPort",
     "build": "tsc --noEmit && vite build && node scripts/notices.mjs && node scripts/guide.mjs",
     "start": "node server.mjs",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts .github/cla/*.test.mjs",
     "check": "npm run test && npm run build",
     "test:browser": "playwright test",
     "verify": "npm run check && npm run test:browser",
