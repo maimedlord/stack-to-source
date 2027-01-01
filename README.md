@@ -93,7 +93,7 @@ Try **Default** on `POST /api/checkout`. Select **HTTP request**, then press **]
 
 A journey is a static explanation of a possible path. It cannot tell you which conditions were true during a particular request, whether a transaction committed or which deployment is running. The service startup command identifies the application. Traffic does not pass through systemd.
 
-**Source complete** means the selected destination has a continuous chain of cited source lines. For a browser journey that reaches a table, the chain starts at a browser event or a React effect, follows the frontend code into an HTTP request and handler, and ends at a database operation and its table or view declaration. Expand the summary above the steps to inspect individual stages. Select a stage to jump to its evidence.
+**Source complete** means the selected destination has a continuous chain of cited source lines. A browser journey can start at an event, a React effect or a data subscription. To reach a table, it must follow the frontend code into an HTTP request and handler, then show a database operation and its table or view declaration. Expand the summary above the steps to inspect individual stages. Select a stage to jump to its evidence.
 
 **Deployment configured** means the viewer matched a proxy and service configuration to a handler. Even then, the files cannot establish that the service is running. **Deployment unverified** is independent of source completeness. For example, an app served directly by an application server can have a complete source journey without Nginx or a systemd unit. A conflicting proxy rule, an external destination or an ambiguous handler can still prevent a route match. A configured launcher or local fallback is evidence of a possible setup. No runtime agent, database connection or logging change is required.
 
@@ -111,10 +111,12 @@ Each row represents a logical request at a call site. Multiple controls can use 
 
 ### What the analyzer follows
 
-- **Browser** — DOM and JSX event bindings, React effects, imported hooks, callback props, context actions, and calls to shared `fetch` or method-based clients. Supported expressions include literal paths, parameter segments, string concatenation, simple URL builders and method defaults.
-- **Routing** — local and loopback paths, root-relative app entry points, static Next.js rewrites, Nginx locations and upstreams, systemd commands, Uvicorn launchers, FastAPI application factories, mounted routers, explicit registration callbacks and common Express registrations. Application boundaries help separate identical routes and schemas.
-- **Backend** — directly resolved helpers, Python class instances, typed and injected services, forwarded arguments and selected thread-pool callbacks.
-- **Storage** — SQL passed to database calls, joins, `CREATE TABLE` and `CREATE VIEW` declarations in SQL files or embedded schema scripts, and supported SQLAlchemy statements linked to `__tablename__`. Unused SQL examples do not establish an operation.
+- **Browser** — DOM and JSX events, React effects, imported hooks, callback props and context actions. Request sources include shared `fetch` clients, supported generated SDK methods, TanStack Query subscriptions and mutations, SWR with literal keys, and inline scripts in HTML and Jinja templates.
+- **Routing** — local and loopback paths, Next.js App Router handlers and static rewrites, Nginx locations and upstreams, and literal development proxies in `setupProxy.js`. The analyzer groups Compose services by project directory and name, retains the source of each service definition and uses build contexts to separate independent examples. A restart-only override preserves the base image.
+- **Backend** — systemd and Uvicorn launchers, FastAPI factories, routers and dependencies, Flask blueprints and explicit HTTP method guards, Express registrations and relative CommonJS exports. Selected Spring controllers and Rust Actix Web and Hyper handlers are also supported. The analyzer can follow helpers, typed services, forwarded arguments and selected thread-pool callbacks.
+- **Storage** — executed SQL calls and schema declarations, plus supported SQLAlchemy, Flask-SQLAlchemy, SQLModel, Drizzle and Spring Data JPA operations. ORM steps describe the operation or related records requested by the code. The SQL emitted at runtime may vary. A metadata query with no table stays partial.
+
+When a supported CommonJS module selects an adapter using an environment variable, the destination picker shows both alternatives and their conditions. Inspect each branch to see its implementation and schema. An unresolved alternative keeps the request partial. A method guard can also rule out a write for one HTTP verb while leaving it visible for another. If a Python test directly asserts an HTTP error status for a request, a potential write stays open for review.
 
 Static analysis can miss runtime URLs, conditional middleware, indirect callbacks, generated queries, complex ORM relationships and dynamically loaded code. The counts describe discovered requests and destinations. They do not measure the share of all possible runtime paths. Unknown steps stay open for review. The Explorer shows up to 250 local requests. Database tracing checks shorter paths first and reports when it reaches a limit of 22 call levels, 1,200 visits, 3,600 queued paths or 96 destinations per request.
 
@@ -175,9 +177,9 @@ Open **Settings → Appearance**. **Original** keeps the familiar dark map and i
 
 The directory tree supplies the hierarchy. A browser worker parses source and configuration files to infer services and relationships. Connections are grouped at a distance. Select a line or its label to inspect supporting references.
 
-- Python and JavaScript/TypeScript have the most detailed support for declarations, imports and calls. The analyzer also looks for HTTP routes, literal request paths, SQL tables and queries, proxy targets, service settings and Compose dependencies.
+- Python and JavaScript/TypeScript have the most detailed support for declarations, imports and calls. Go, Java and Rust also have syntax-aware navigation. Lighter checks recognize selected declarations and references in Ruby, PHP, Dart, C/C++ and Terraform. A navigation link alone does not establish a browser journey.
 - Feature paths give a reading order. Stack to Source does not trace live requests. Generated routes, runtime configuration, ambiguous names and dynamic calls can lead to missing or incorrect links. Check the evidence before depending on a connection.
-- A map can include up to **3,500 supported files**, **512 KiB per file** and **24 MiB combined**. For a large repository, try one subtree at a time.
+- A map can include up to **3,500 supported files**, **512 KiB per file** and **24 MiB combined**. The CLI and folder picker use the same directory order and count accepted files toward the limits. Incomplete import warnings show how many paths were skipped for each reason and the first omitted path. Open a smaller subtree to inspect omitted code.
 - The importer skips hidden entries, common dependency and build directories, binary files and common secret filenames. Credentials embedded in readable source or configuration can still appear. Check what is visible before sharing your screen or screenshots.
 
 ## Development

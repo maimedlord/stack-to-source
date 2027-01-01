@@ -295,3 +295,68 @@ db.executescript("""CREATE TABLE books(id int);""")`,
   await expect(page.locator('.source-evidence')).toContainText('Response verified')
   await expect(page.locator('.hop.event')).toHaveCount(0)
 })
+
+test('a conditional CommonJS adapter lets the reader inspect both schemas', async ({ page }, info) => {
+  const dir = info.outputPath('visits')
+  for (const name of ['web', 'routes', 'db']) await mkdir(join(dir, name), { recursive: true })
+  const files = {
+    'web/index.js': "form.addEventListener('submit', () => fetch('/visits', {method:'POST'}))",
+    'app.js': "const store=require('./routes/store')\napp.post('/visits',store)",
+    'routes/store.js':
+      "const db = require('../db')\nmodule.exports = async (req,res) => {\n await db.insert(req.body)\n res.end()\n}",
+    'db/index.js':
+      "if (process.env.USE_SERVER) module.exports = require('./server')\nelse module.exports = require('./local')",
+    'db/server.js':
+      "const db = createPool()\nfunction setup() { db.query('CREATE TABLE visits(id INT)') }\nfunction insert(row){ db.query('INSERT INTO visits VALUES(?)',row) }\nmodule.exports = {insert}",
+    'db/local.js':
+      "let db\nfunction setup() {\n db=connect()\n db.run('CREATE TABLE visits(id INT)')\n}\nfunction insert(row){ db.run('INSERT INTO visits VALUES(?)',row) }\nmodule.exports = {insert}",
+  }
+  for (const [path, content] of Object.entries(files)) await writeFile(join(dir, path), content)
+  await start(page)
+  await page.getByLabel('Select repository folder').setInputFiles(dir)
+  await expect(page.locator('.project-btn strong')).toHaveText('visits')
+  await button(page, 'POST /visits').click()
+  const destinations = page.getByRole('combobox', { name: 'Journey destination' })
+  await expect(destinations.locator('option')).toHaveCount(2)
+  const schemas = new Set<string>()
+  for (const index of ['0', '1']) {
+    await destinations.selectOption(index)
+    await expect(page.locator('.journey-gaps')).toHaveCount(0)
+    await page.locator('.hop-button').last().click()
+    await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE visits')
+    const ref = page.locator('.hop-proof .evidence-line').first()
+    await ref.click()
+    schemas.add(await page.locator('.reader-title span').innerText())
+    await expect(page.locator('.reader-line.hot')).toContainText('CREATE TABLE visits')
+    await page.keyboard.press('Escape')
+  }
+  expect([...schemas].sort()).toEqual(['db/local.js', 'db/server.js'])
+})
+
+test('a Flask write restricted to POST stays off the GET journey', async ({ page }, info) => {
+  const dir = info.outputPath('entries')
+  await mkdir(join(dir, 'web'), { recursive: true })
+  await writeFile(
+    join(dir, 'web', 'submit.js'),
+    "button.addEventListener('click', () => fetch('/entry'))\nform.addEventListener('submit', () => fetch('/entry', {method:'POST'}))",
+  )
+  await writeFile(
+    join(dir, 'routes.py'),
+    "@app.route('/entry',methods=('GET','POST'))\ndef entry():\n    if request.method == 'POST':\n        db.execute('INSERT INTO entries VALUES(1)')",
+  )
+  await writeFile(join(dir, 'schema.sql'), 'CREATE TABLE entries(id int);')
+  await start(page)
+  await page.getByLabel('Select repository folder').setInputFiles(dir)
+  await expect(page.locator('.project-btn strong')).toHaveText('entries')
+  await button(page, 'GET /entry').click()
+  await expect(page.locator('.journey-gaps')).toContainText('HTTP method guard')
+  await expect(page.locator('.hop.sql')).toHaveCount(0)
+  await button(page, 'Back to explorer').click()
+  await button(page, 'POST /entry').click()
+  await expect(page.locator('.journey-gaps')).toHaveCount(0)
+  await page.locator('.hop.sql .hop-button').click()
+  await expect(page.locator('.mini-line.highlight-line')).toContainText('INSERT INTO entries')
+  await expect(page.locator('.hop-proof')).toContainText('HTTP method guard')
+  await page.locator('.hop-button').last().click()
+  await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE entries')
+})

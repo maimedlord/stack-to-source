@@ -1,3 +1,4 @@
+import { shadowed } from './jsScope'
 import { componentTargets, spreadObject } from './components'
 import type { ContextActions } from './context'
 import { browserEvent, jsFunction, propCallback } from './parse'
@@ -29,6 +30,7 @@ export function originOf(c: Client): Origin {
   if (
     c.req.browser &&
     (c.req.inline ||
+      /\.html?$/i.test(path) ||
       c.trigger ||
       /\.[jt]sx$|(?:^|\/)(?:frontend|web|website|client|ui|www|browser|pages|components)(?:\/|$)/i.test(
         path,
@@ -58,8 +60,29 @@ function inEffect(s: Site) {
       return n
   }
 }
+function swrImport(f: SourceFile, n: SyntaxNode) {
+  const token = n.firstChild
+  const name = f.read(token?.name === 'InstantiationExpression' ? token.firstChild : token)
+  if (!/^[\w$]+$/.test(name)) return
+  return f.facts.imports.find(
+    (imp) => imp.spec === 'swr' && imp.bindings.some((b) => b.local === name && b.name === 'default'),
+  )
+}
 function inline(s: Site): Client['trigger'] {
   const f = s.file
+  const swr = swrImport(f, s.node)
+  if (swr && s.owner.span && /^[A-Z]/.test(s.owner.name))
+    return {
+      title: s.owner.name + ' · SWR',
+      detail:
+        'This component subscribes to the request key. SWR calls its fetcher when it loads or revalidates the data.',
+      node: s.owner.id,
+      refs: [
+        f.proof(s.node, 'SWR subscription'),
+        f.proof(swr.line, 'SWR import'),
+        f.proof(s.owner.span.start, 'Component definition'),
+      ],
+    }
   for (let n = s.node.parent; n; n = n.parent) {
     if (n.name === 'FunctionDeclaration' || n.name === 'MethodDeclaration') break
     if (n.name === 'JSXAttribute') {
@@ -80,7 +103,7 @@ function inline(s: Site): Client['trigger'] {
       }
     }
     if (n.name === 'CallExpression' && /\.addEventListener$/.test(f.read(n.firstChild))) {
-      const event = f.read(argsOf(n)[0]).match(/^["']([\w:-]+)["']$/)?.[1]
+      const event = f.read(argsOf(n)[0]).match(/^["']([\w.:-]+)["']$/)?.[1]
       if (event)
         return {
           node: s.owner.id,
@@ -92,7 +115,8 @@ function inline(s: Site): Client['trigger'] {
   }
 }
 type Prop = { value: Item; refs: Proof[] }
-const js = (f: SourceFile) => ['TypeScript', 'TSX', 'JSX', 'JavaScript'].includes(f.file.lang!)
+const js = (f: SourceFile) =>
+  !!f.facts.template || ['TypeScript', 'TSX', 'JSX', 'JavaScript'].includes(f.file.lang!)
 function functionIndex(files: Sources, contexts: ContextActions) {
   const fns = new Map<string, FunctionSite>()
   const props = new Map<string, Prop[]>()
@@ -100,6 +124,10 @@ function functionIndex(files: Sources, contexts: ContextActions) {
   const forwards: { key: string; parent: string; ref: Proof }[] = []
   for (const f of files.values()) {
     if (!js(f)) continue
+    for (const { name, node } of f.facts.objectMethods || []) {
+      const item = f.symbol(name)
+      if (item) fns.set(item.id, { file: f, item, node, params: parameters(f, node) })
+    }
     for (const n of [...f.all('FunctionDeclaration'), ...f.all('VariableDeclaration')]) {
       const fn = n.name === 'FunctionDeclaration' ? n : jsFunction(n, f.read)
       if (!fn) continue
@@ -184,12 +212,65 @@ function functionIndex(files: Sources, contexts: ContextActions) {
       }
     if (!changed) break
   }
+  // A child may hand a destructured callback directly to a DOM element:
+  // <button onClick={onCreate}>. Require a unique rendered prop binding.
+  const controls = new Map<string, NonNullable<Client['trigger']>>()
+  for (const { item, file, node } of fns.values()) {
+    if (!/^[A-Z]/.test(item.name) || !file.facts.triggers.length) continue
+    const pattern = node.getChild('ParamList')?.getChild('ObjectPattern')
+    if (!pattern) continue
+    for (const t of file.facts.triggers) {
+      const param = pattern.getChildren('PatternProperty').find((p) => file.read(p) === t.handler)
+      if (!param || file.owner(t.line).id !== item.id) continue
+      const prop = single(props.get(item.id + '#' + t.handler) || [])
+      if (!prop || controls.has(prop.value.id)) continue
+      const attr = file
+        .all('JSXAttribute')
+        .find(
+          (n) =>
+            file.line(n) === t.line &&
+            file.read(n.getChild('JSXIdentifier')) === t.event &&
+            !!n.parent?.getChild('JSXBuiltin') &&
+            file.read(n.getChild('JSXEscape')).replace(/\s/g, '') === '{' + t.handler + '}',
+        )
+      if (!attr) continue
+      controls.set(prop.value.id, {
+        node: item.id,
+        title: t.label || t.event,
+        detail: 'The DOM event invokes the callback passed to ' + item.name + '.',
+        refs: [file.proof(attr, 'Event binding'), file.proof(param, 'Callback prop'), ...prop.refs],
+      })
+    }
+  }
   const incoming = new Map<string, Call[]>()
   const transports: Site[] = []
   for (const f of files.values()) {
     if (!js(f)) continue
+    const hasSWR = f.facts.imports.some((i) => i.spec === 'swr')
     for (const node of f.all('CallExpression')) {
       const name = f.read(node.firstChild)
+      if (hasSWR && swrImport(f, node)) {
+        const [key, fetcher] = argsOf(node)
+        if (!key || !fetcher || fetcher.name !== 'VariableName') continue
+        const token = f.read(fetcher)
+        const imp = f.bindings.get(token)
+        const value = imp ? resolveSymbol(files, f, token) : f.local(token, f.line(node))
+        const target = value && fns.get(value.id)
+        if (!target || target.params.length !== 1) continue
+        const list = incoming.get(target.item.id) || []
+        list.push({
+          file: f,
+          node,
+          owner: f.context(node),
+          target,
+          refs: [
+            f.proof(fetcher, 'SWR fetcher binding'),
+            ...(imp ? [f.proof(imp.line, 'Fetcher import')] : []),
+          ],
+        })
+        incoming.set(target.item.id, list)
+        continue
+      }
       if (!/^[\w$]+(?:\.[\w$]+)?$/.test(name)) continue
       const owner = f.context(node)
       const site = { file: f, node, owner }
@@ -202,6 +283,7 @@ function functionIndex(files: Sources, contexts: ContextActions) {
         continue
       }
       const imp = f.bindings.get(name.split('.')[0])
+      if (imp && name.includes('.') && shadowed(f, node, name.split('.')[0])) continue
       const value = imp ? resolveSymbol(files, f, name) : f.local(name, f.line(node))
       let choices: Prop[] = value
         ? [{ value, refs: imp ? [f.proof(imp.line, 'Imported binding')] : [] }]
@@ -267,7 +349,7 @@ function functionIndex(files: Sources, contexts: ContextActions) {
       }
     }
   }
-  return { fns, incoming, transports, renders }
+  return { fns, incoming, transports, renders, controls }
 }
 
 // Expand a request helper from its actual invocation sites. Substitutions are
@@ -280,7 +362,7 @@ export function browserClients(
   bound: Set<string>,
   contexts: ContextActions,
 ) {
-  const { fns, incoming, transports, renders } = functionIndex(files, contexts)
+  const { fns, incoming, transports, renders, controls } = functionIndex(files, contexts)
   const used = new Set<Client>()
   const expanded: Client[] = []
   const requests = new Map<string, Client>()
@@ -429,6 +511,12 @@ export function browserClients(
         for (let i = 0; i < queue.length && i < 100 && !trigger && !found; i++) {
           const { owner, trail } = queue[i]
           if (expanded.has(owner.id) || trail.length >= 7) continue
+          const control = controls.get(owner.id)
+          if (control) {
+            trigger = control
+            via.unshift(...trail)
+            break
+          }
           if (bound.has(owner.id) && trail.length) {
             via.unshift(...trail)
             found = true

@@ -1,7 +1,18 @@
+import { scripts, type Template } from './templates'
 import { parser as js } from '@lezer/javascript'
+import { parser as go } from '@lezer/go'
+import { goDeclarations } from './go'
+import { catalogDeclarations, type Catalog } from './catalog'
+import { parser as rust } from '@lezer/rust'
+import { rustDeclarations } from './rust'
+import { parser as java } from '@lezer/java'
+import { javaDeclarations } from './java'
 import { parser as py } from '@lezer/python'
 import type { SyntaxNode, Tree } from '@lezer/common'
-import type { SymbolType } from '../model'
+import type { SymbolType, Proof } from '../model'
+import { exportedFunction, requireBindings } from './common'
+import { shadowed } from './jsScope'
+import { argsOf } from './source'
 import { language } from './filter'
 import { SqlCalls, schemaIn, type QueryRef } from './sql'
 
@@ -9,6 +20,9 @@ const ts = js.configure({ dialect: 'ts' })
 const tsx = js.configure({ dialect: 'ts jsx' })
 const jsx = js.configure({ dialect: 'jsx' })
 export function parserFor(lang: string) {
+  if (lang === 'Go') return go
+  if (lang === 'Rust') return rust
+  if (lang === 'Java') return java
   if (lang === 'Python') return py
   if (lang === 'TypeScript') return ts
   if (lang === 'TSX') return tsx
@@ -23,6 +37,13 @@ export function jsFunction(n: SyntaxNode, read: (node: SyntaxNode | null) => str
     return hook.getChild('ArgList')?.getChild('ArrowFunction')
 }
 
+export type Define = (
+  name: string,
+  type: SymbolType,
+  start: number,
+  end: number,
+  detail?: string,
+) => void
 export type Definition = {
   name: string
   qualified?: string
@@ -31,7 +52,13 @@ export type Definition = {
   type: SymbolType
   detail: string
 }
-export type ImportFact = { spec: string; line: number; bindings: { local: string; name: string }[] }
+export type ImportFact = {
+  reexport?: boolean
+  common?: boolean
+  spec: string
+  line: number
+  bindings: { local: string; name: string }[]
+}
 export type Ref = { name: string; line: number; render?: boolean }
 export type Http = {
   method: string
@@ -39,6 +66,8 @@ export type Http = {
   line: number
   offset?: number
   methodLine?: number
+  expectedError?: { status: number; line: number }
+  refs?: Proof[]
   handlerLine?: number
   inline?: EventSource
   owner?: string
@@ -46,7 +75,7 @@ export type Http = {
   browser?: boolean
   dynamic?: boolean
 }
-type Mount = { parent: string; child: string; prefix: string | null; line: number }
+type Mount = { refs?: Proof[]; parent: string; child: string; prefix: string | null; line: number }
 // Custom callbacks such as onSaved require an invocation in the child.
 export const browserEvent = (name: string) =>
   /^on(?:Click|DoubleClick|AuxClick|Submit|Input|BeforeInput|Change|Reset|Blur|Focus|Invalid|Select|Key(?:Up|Down|Press)|Mouse(?:Up|Down|Enter|Leave|Move|Over|Out)|Touch(?:Start|Move|End|Cancel)|Pointer(?:Up|Down|Enter|Leave|Move|Over|Out|Cancel)|ContextMenu|Wheel|Scroll|Drag(?:Start|End|Enter|Leave|Over)?|Drop|Paste|Cut|Copy|Load|Error|Toggle|Play|Pause|Ended)(?:Capture)?$/.test(
@@ -71,6 +100,9 @@ type Trigger = EventSource & { handler: string }
 export type Facts = {
   // Kept only while building the model, never transferred to the UI.
   tree?: Tree
+  template?: Template
+  catalog?: Catalog
+  objectMethods?: { name: string; node: SyntaxNode }[]
   lineAt: (offset: number) => number
   defs: Definition[]
   imports: ImportFact[]
@@ -80,6 +112,7 @@ export type Facts = {
   prefixes: Map<string, string | null>
   requests: Http[]
   prefixLines: Map<string, number>
+  prefixRefs?: Map<string, Proof[]>
   triggers: Trigger[]
   sql: QueryRef[]
   endpoints: { host: string; port: string; line: number; kind: string }[]
@@ -134,6 +167,16 @@ function indexLines(text: string) {
   }
 }
 
+// App Router route groups do not contribute URL segments. Parallel slots,
+// catch-all segments and intercepting routes need more information.
+function nextRoute(path: string) {
+  const relative = path.match(/(?:^|\/)app\/(.*?)route\.[cm]?[jt]s$/)?.[1]
+  if (relative === undefined || (relative && !relative.endsWith('/'))) return
+  const parts = relative.split('/').filter((p) => p && !/^\([\w.-]+\)$/.test(p))
+  if (parts.some((p) => !/^(?:[\w.-]+|\[[\w-]+\])$/.test(p) || p.startsWith('_'))) return
+  return '/' + parts.map((p) => p.replace(/^\[([\w-]+)\]$/, '{$1}')).join('/')
+}
+
 export function analyzeFile(path: string, text: string): Facts {
   const lang = language(path),
     parser = parserFor(lang)
@@ -154,7 +197,32 @@ export function analyzeFile(path: string, text: string): Facts {
     endpoints: [],
   }
   const python = lang === 'Python'
-  const get = (n: SyntaxNode | null) => (n ? text.slice(n.from, n.to) : '')
+  const appRoute = nextRoute(path)
+  const get = (n?: SyntaxNode | null) => (n ? text.slice(n.from, n.to) : '')
+  // A test's expected error can contradict the apparent happy path. Only
+  // associate direct comparisons or a response asserted immediately after
+  // assignment. The assertion says nothing about other calls in the test.
+  function expectedError(call: SyntaxNode) {
+    const assign = call.parent?.name === 'AssignStatement' ? call.parent : null
+    const variable = assign?.firstChild
+    if (assign && (variable?.name !== 'VariableName' || assign.getChildren('AssignOp').length !== 1))
+      return
+    const assertion = assign ? assign.nextSibling : call.parent?.parent?.parent
+    if (assertion?.name !== 'AssertStatement') return
+    const comparison = assertion.getChild('BinaryExpression')
+    if (!comparison || get(comparison.getChild('CompareOp')) !== '==') return
+    const member = comparison.getChild('MemberExpression')
+    if (!member || get(member.getChild('PropertyName')) !== 'status_code') return
+    if (
+      assign
+        ? get(member.firstChild) !== get(variable)
+        : member.firstChild?.from !== call.from || member.firstChild.to !== call.to
+    )
+      return
+    const literal = comparison.getChild('Number')
+    if (literal && /^[45]\d\d$/.test(get(literal)))
+      return { status: Number(get(literal)), line: lineAt(literal.from) }
+  }
   function jsxEvent(attr: SyntaxNode): EventSource | undefined {
     const event = get(attr.getChild('JSXIdentifier'))
     if (!browserEvent(event)) return
@@ -171,6 +239,8 @@ export function analyzeFile(path: string, text: string): Facts {
     return { event, line: lineAt(attr.from), label: label?.replace(/\s+/g, ' ').slice(0, 64) }
   }
   function inlineEvent(call: SyntaxNode): EventSource | undefined {
+    const attr = info.template?.attributes.find((a) => a.from <= call.from && a.to >= call.to)
+    if (attr) return { event: attr.event, line: attr.line }
     let callback = false
     for (let node = call.parent; node; node = node.parent) {
       if (node.name === 'FunctionDeclaration' || node.name === 'MethodDeclaration') break
@@ -183,7 +253,7 @@ export function analyzeFile(path: string, text: string): Facts {
       if (node.name === 'CallExpression') {
         if (!/\.addEventListener$/.test(get(node.firstChild))) break
         const name = get(node.getChild('ArgList')?.firstChild?.nextSibling || null).match(
-          /^["']([\w:-]+)["']$/,
+          /^["']([\w.:-]+)["']$/,
         )
         if (name) return { event: name[1], line: lineAt(node.from) }
       }
@@ -199,8 +269,18 @@ export function analyzeFile(path: string, text: string): Facts {
       detail: detail || lines[start - 1]?.trim().slice(0, 190) || '',
     })
   }
-  if (parser) {
-    const tree = parser.parse(text)
+  const script = lang === 'HTML' ? scripts(text, info) : undefined
+  if (lang === 'Go') {
+    info.tree = go.parse(text)
+    goDeclarations(text, info, define)
+  } else if (lang === 'Rust') {
+    info.tree = rust.parse(text)
+    rustDeclarations(path, text, info, define)
+  } else if (lang === 'Java') {
+    info.tree = java.parse(text)
+    javaDeclarations(path, text, info, define)
+  } else if (parser || script) {
+    const tree = (parser || js).parse(script ?? text)
     info.tree = tree
     const sql = /\b(?:select|delete|update|insert|replace)\b/i.test(text)
       ? new SqlCalls(get, lineAt)
@@ -215,9 +295,11 @@ export function analyzeFile(path: string, text: string): Facts {
             'AssignStatement',
             'AssignmentExpression',
             'ParamList',
+            'Property',
             'JSXAttribute',
             'ImportStatement',
             'ImportDeclaration',
+            'ExportDeclaration',
             'JSXOpenTag',
             'JSXSelfClosingTag',
           ].includes(t)
@@ -227,6 +309,30 @@ export function analyzeFile(path: string, text: string): Facts {
         const line = lineAt(n.from)
         if (t === 'AssignStatement' || t === 'VariableDeclaration' || t === 'AssignmentExpression')
           sql?.assignment(n)
+        if (t === 'AssignmentExpression' && !python) {
+          const name = exportedFunction(n, get)
+          if (name) define(name, 'function', line, lineAt(n.to - 1), 'CommonJS export')
+        }
+        if (t === 'Property') {
+          const declaration = n.parent?.parent
+          if (
+            n.parent?.name !== 'ObjectExpression' ||
+            declaration?.name !== 'VariableDeclaration' ||
+            declaration.parent?.name !== 'ExportDeclaration' ||
+            !declaration.getChild('const') ||
+            !n.getChild('ParamList') ||
+            !n.getChild('Block')
+          )
+            return
+          const object = get(declaration.getChild('VariableDefinition'))
+          const key = get(n.getChild('PropertyDefinition'))
+          if (!object || !key) return
+          const name = object + '.' + key
+          define(name, 'method', line, lineAt(n.to - 1), 'Exported object method')
+          info.objectMethods ??= []
+          info.objectMethods.push({ name, node: n })
+          return
+        }
         if (t === 'ParamList')
           for (let child = n.firstChild; child; child = child.nextSibling) {
             if (child.name === 'VariableDefinition' || child.name === 'VariableName') sql?.shadow(child)
@@ -240,6 +346,18 @@ export function analyzeFile(path: string, text: string): Facts {
             raw.match(/^\{\s*([\w$]+)\s*\}$/) ||
             raw.match(/^\{\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>\s*(?:await\s+)?([\w$]+)\s*\(/)
           if (event && direct) info.triggers.push({ ...event, handler: direct[1] })
+          return
+        }
+        if (t === 'ExportDeclaration') {
+          const from = get(n.getChild('String')).match(/^["']([^"']+)["']$/)?.[1]
+          const group = n.getChild('ExportGroup')
+          if (from && group && !n.getChild('type'))
+            info.imports.push({
+              spec: from,
+              reexport: true,
+              line,
+              bindings: aliases(get(group).slice(1, -1)),
+            })
           return
         }
         if (t === 'ImportDeclaration' || t === 'ImportStatement') {
@@ -283,6 +401,14 @@ export function analyzeFile(path: string, text: string): Facts {
                 owner: name,
               })
           }
+          if (
+            appRoute &&
+            n.parent?.name === 'ExportDeclaration' &&
+            !n.parent.getChild('default') &&
+            ['FunctionDeclaration', 'VariableDeclaration'].includes(t) &&
+            /^(GET|POST|PATCH|PUT|DELETE|HEAD|OPTIONS)$/.test(name)
+          )
+            declared.push({ method: name, url: appRoute, owner: name, line, handlerLine: line })
           info.routes.push(...declared)
           const end = lineAt(Math.max(n.from, n.to - 1))
           define(
@@ -344,10 +470,18 @@ export function analyzeFile(path: string, text: string): Facts {
               ? get(literal).match(/^["'`]([^"'`]*)["'`]$/)?.[1]
               : undefined
           if (arg && first === literal && (name === 'require' || name === 'import'))
-            info.imports.push({ spec: arg, line, bindings: [] })
+            info.imports.push({
+              spec: arg,
+              line,
+              common: name === 'require',
+              bindings: name === 'require' && arg.startsWith('.') ? requireBindings(n, get) : [],
+            })
           const m = name.match(/^(app|server|router)\.(get|post|put|delete|patch|options|head)$/i)
           if (arg && first === literal && m && !python && arg.startsWith('/')) {
-            const handler = raw.match(/['"`]\s*,\s*([\w$]+)\s*\)/)?.[1]
+            const args = argsOf(n)
+            const handler =
+              args.length === 2 ? get(args[1]).match(/^[\w$]+(?:\.[\w$]+)?$/)?.[0] : undefined
+            if (handler && shadowed({ read: get }, n, handler.split('.')[0])) return
             info.routes.push({
               method: m[2].toUpperCase(),
               url: arg,
@@ -409,6 +543,7 @@ export function analyzeFile(path: string, text: string): Facts {
                 line,
                 offset: n.from,
                 methodLine,
+                expectedError: python ? expectedError(n) : undefined,
                 browser: !python,
                 inline: python ? undefined : inlineEvent(n),
                 dynamic: method === '?' || (!hasQuery && first?.name === 'BinaryExpression'),
@@ -433,7 +568,7 @@ export function analyzeFile(path: string, text: string): Facts {
       while (end < lines.length && !/^\s*\[/.test(lines[end])) end++
       define(m[1], 'section', i + 1, end)
     }
-  } else if (['Go', 'Rust', 'Java', 'C#', 'C', 'C++', 'PHP', 'Swift', 'Kotlin'].includes(lang)) {
+  } else if (['C#', 'C', 'C++', 'PHP', 'Swift', 'Kotlin'].includes(lang)) {
     for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(
         /^\s*(?:(?:pub|public|private|protected|static|export|async|extern|inline|final|virtual|unsafe)\s+)*(?:(?:func|fn|function|fun)\s+(?:\([^)]*\)\s*)?|(?:[\w*:<>\[\]]+\s+))([A-Za-z_]\w*)\s*\([^;]*\)[^;]*\{?$/,
@@ -451,6 +586,7 @@ export function analyzeFile(path: string, text: string): Facts {
       define(m[1], 'function', i + 1, Math.min(end + 1, lines.length))
     }
   }
+  catalogDeclarations(lang, lines, info, define)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i],
       num = i + 1

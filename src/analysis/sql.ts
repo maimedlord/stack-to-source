@@ -1,9 +1,10 @@
+import type { Proof } from '../model'
 import type { SyntaxNode } from '@lezer/common'
 
 // Keep the original offsets inside a literal. A multiline statement and its
 // table reference may have different source locations.
 type Literal = { name: string; operation: string; line: number; statementLine: number }
-export type QueryRef = Literal & { executeLine: number; executor: string }
+export type QueryRef = Literal & { refs?: Proof[]; executeLine: number; executor: string }
 type LineAt = (offset: number) => number
 const blank = (s: string) => s.replace(/[^\n]/g, ' ')
 const identifier = String.raw`(?:[a-z_]\w*|"[a-z_]\w*"|\x60[a-z_]\w*\x60)`
@@ -13,7 +14,7 @@ function clean(sql: string) {
   return sql.replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*'/g, blank)
 }
 
-function queriesIn(literal: string, offset: number, lineAt: LineAt): Literal[] {
+export function queriesIn(literal: string, offset: number, lineAt: LineAt): Literal[] {
   if (!/\b(?:SELECT|UPDATE|INSERT|DELETE|REPLACE)\b/i.test(literal)) return []
   const body = clean(literal.replace(/^(?:[rbuf]+)?(?:'{3}|"""|["'`])|(?:'{3}|"""|["'`])$/gi, blank))
   const result: Literal[] = []
@@ -138,6 +139,21 @@ export class SqlCalls {
       }
       if (!['String', 'TemplateString', 'FormatString'].includes(expr.name)) continue
       if (prefix && !/\s['"`]{1,3}$/.test(this.read(expr))) continue
+      // Metadata queries are real database calls, but have no table.
+      const scalar = this.read(expr).match(
+        /^['"\x60]\s*SELECT\s+(VERSION|DATABASE|CURRENT_DATABASE|CURRENT_SCHEMA)\s*\(\s*\)(?:\s+(?:AS\s+)?\w+)?\s*;?\s*['"\x60]$/i,
+      )
+      if (scalar && /\.(?:raw|query|execute)$/i.test(executor)) {
+        const start = this.lineAt(expr.from)
+        result.push({
+          name: '',
+          operation: 'SELECT ' + scalar[1].toUpperCase() + '()',
+          line: start,
+          statementLine: start,
+          executeLine: line,
+          executor,
+        })
+      }
       for (const q of queriesIn(this.read(expr), expr.from, this.lineAt)) {
         result.push({ ...q, executeLine: line, executor })
       }

@@ -1,8 +1,18 @@
 import type { Item, Proof } from '../model'
 import type { Facts, Http } from './parse'
 
-const parameter = /^(?:\$\{[^}]+\}|\{[^}]+\}|:[\w]+)$/
+const parameter = /^(?:\$\{[^}]+\}|\{[^}]+\}|:[\w]+|<(?:[\w]+:)?\w+>)$/
 const segments = (url: string) => url.replace(/\/$/, '').split('/')
+function accepts(segment: string, value: string) {
+  if (segment === value) return true
+  if (!value || !parameter.test(segment)) return false
+  const converter = segment.match(/^<(\w+):/)?.[1]
+  if (!converter || converter === 'string' || converter === 'path') return true
+  if (converter === 'int') return /^\d+$/.test(value)
+  if (converter === 'float') return /^\d+\.\d+$/.test(value)
+  if (converter === 'uuid') return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)
+  return false
+}
 function pattern(path: string) {
   return segments(path)
     .map((segment) => (parameter.test(segment) ? ':param' : segment))
@@ -16,7 +26,7 @@ export function requestTarget(url: string) {
   if (!path.startsWith('/') || path.startsWith('//')) return
   return { path, port: host ? host[1] || (/^https:/i.test(url) ? '443' : '80') : undefined }
 }
-export type Binding = { target: string; name: string; line: number }
+export type Binding = { target: string; name: string; line: number; common?: boolean }
 type Parent = { id: string; prefix: string | null; refs: Proof[] }
 type Handler = { id?: string; file: string; route: Http; owner?: Item; refs: Proof[] }
 export type Client = {
@@ -30,6 +40,7 @@ export type Client = {
   site?: import('../model').Site
   reason?: string
   unresolvedMethodOnly?: boolean
+  fixture?: { path: string; app: string }
 }
 export type Endpoint = {
   owner: Item
@@ -45,8 +56,9 @@ type MountPath = { prefix: string; root: string; app?: string; refs: Proof[] }
 const routerId = (path: string, name: string) => path + '\0' + name
 
 export class HttpIndex {
+  private orderedRouters = new Set<string>()
   private prefixes = new Map<string, string | null>()
-  private prefixLines = new Map<string, Proof>()
+  private prefixLines = new Map<string, Proof[]>()
   private parents = new Map<string, Parent[]>()
   private handlers: Handler[] = []
   private entry = new Map<string, Proof[]>()
@@ -57,13 +69,13 @@ export class HttpIndex {
   expectMount(file: string, variable: string) {
     this.needsMount.add(routerId(file, variable))
   }
-  mounted(file: string, variable: string, root: string, app: string, refs: Proof[]) {
+  mounted(file: string, variable: string, root: string, app: string, refs: Proof[], prefix = '') {
     const id = routerId(file, variable)
     const parent = routerId(root, app)
     if (id === parent) return
     const list = this.parents.get(id) || []
-    if (!list.some((p) => p.id === parent && p.prefix === ''))
-      list.push({ id: parent, prefix: '', refs })
+    if (!list.some((p) => p.id === parent && p.prefix === prefix))
+      list.push({ id: parent, prefix, refs })
     this.parents.set(id, list)
   }
   readonly clients: Client[] = []
@@ -75,12 +87,29 @@ export class HttpIndex {
     file: Item,
     bindings: Map<string, Binding>,
     lookup: (path: string, name: string) => Item | undefined,
+    common: (path: string, name: string) => { item: Item; refs: Proof[]; condition?: string }[],
   ) {
     for (const [variable, prefix] of facts.prefixes) {
       const id = routerId(path, variable)
       this.prefixes.set(id, prefix)
+      if (
+        facts.imports.some(
+          (i) =>
+            i.spec === 'fastapi' &&
+            i.bindings.some(
+              (b) =>
+                (b.local === 'APIRouter' && b.name === 'APIRouter') ||
+                (b.name === '*' && b.local === 'fastapi'),
+            ),
+        )
+      )
+        this.orderedRouters.add(id)
       const line = facts.prefixLines.get(variable)
-      if (line) this.prefixLines.set(id, { file: path, line, label: 'Router prefix' })
+      if (line)
+        this.prefixLines.set(id, [
+          { file: path, line, label: 'Router prefix' },
+          ...(facts.prefixRefs?.get(variable) || []),
+        ])
     }
     for (const mount of facts.mounts) {
       const parts = mount.child.split('.')
@@ -95,10 +124,14 @@ export class HttpIndex {
       if (!this.parents.has(id)) this.parents.set(id, [])
       const refs: Proof[] = [{ file: path, line: mount.line, label: 'Router mount' }]
       if (imported) refs.push({ file: path, line: imported.line, label: 'Router import' })
+      refs.push(...(mount.refs || []))
       this.parents.get(id)!.push({ id: routerId(path, mount.parent), prefix: mount.prefix, refs })
     }
     for (const route of facts.routes) {
-      const bound = route.owner && !path.endsWith('.py') ? bindings.get(route.owner) : undefined
+      const [local, member] = route.owner?.split('.') || []
+      const bound = local && !path.endsWith('.py') ? bindings.get(local) : undefined
+      const candidates = bound?.common ? common(bound.target, member || bound.name) : []
+      const exported = candidates.length === 1 && !candidates[0].condition ? candidates[0] : undefined
       const inline = syms.find(
         (s) =>
           s.symbolType === 'route' &&
@@ -107,14 +140,24 @@ export class HttpIndex {
           (!route.owner || s.name === route.owner),
       )
       const owner =
-        inline || (route.owner ? lookup(bound?.target || path, bound?.name || route.owner) : file)
-      const refs: Proof[] = bound ? [{ file: path, line: bound.line, label: 'Handler import' }] : []
+        inline ||
+        (bound?.common
+          ? exported?.item
+          : route.owner
+            ? lookup(
+                bound?.target || path,
+                member && bound?.name === '*' ? member : bound?.name || route.owner,
+              )
+            : file)
+      const refs: Proof[] = bound
+        ? [{ file: path, line: bound.line, label: 'Handler import' }, ...(exported?.refs || [])]
+        : []
       this.handlers.push({
         id: route.router ? routerId(path, route.router) : undefined,
         route,
         owner,
         file: path,
-        refs,
+        refs: [...refs, ...(route.refs || [])],
       })
     }
   }
@@ -131,7 +174,7 @@ export class HttpIndex {
       const own = this.prefixes.get(id)
       if (own === null) return []
       const line = this.prefixLines.get(id)
-      const refs = line ? [line] : []
+      const refs = line || []
       const parents = this.parents.get(id)
       const [root, app] = id.split('\0')
       if (!parents && this.needsMount.has(id) && !this.entry.has(id)) return []
@@ -192,12 +235,40 @@ export class HttpIndex {
       if (key.includes(':param')) return exact
       const parts = segments(url)
       const variants = params.get(method + '/' + parts.length) || []
-      // Avoid guessing priority when a literal and a variable route both fit.
-      return exact.concat(
-        variants.filter((e) =>
-          segments(e.url).every((s, i) => s === parts[i] || (parameter.test(s) && !!parts[i])),
-        ),
-      )
+      const matching = variants.filter((e) => segments(e.url).every((s, i) => accepts(s, parts[i])))
+      // FastAPI checks path operations in registration order. Only compare
+      // declarations on the very same router, mounted at the same prefix.
+      const literal = exact[0]
+      if (
+        exact.length === 1 &&
+        matching.length &&
+        literal.route.router &&
+        this.orderedRouters.has(routerId(literal.file, literal.route.router)) &&
+        matching.every(
+          (e) =>
+            e.file === literal.file &&
+            e.route.router === literal.route.router &&
+            e.root === literal.root &&
+            e.app === literal.app &&
+            e.route.line > literal.route.line &&
+            e.url.slice(0, -e.route.url.length) === literal.url.slice(0, -literal.route.url.length),
+        )
+      ) {
+        return [
+          {
+            ...literal,
+            refs: [
+              ...literal.refs,
+              ...matching.slice(0, 4).map((e) => ({
+                file: e.file,
+                line: e.route.line,
+                label: 'Parameterized route registered later',
+              })),
+            ],
+          },
+        ]
+      }
+      return exact.concat(matching)
     }
   }
 }
