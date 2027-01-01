@@ -240,6 +240,10 @@ test('help opens the local illustrated guide and keeps the current map in its ta
     'href',
     'https://github.com/maimedlord',
   )
+  const email = 'mralexhaas@gmail.com'
+  for (const view of [page, guide]) {
+    await expect(view.getByRole('link', { name: email })).toHaveAttribute('href', 'mailto:' + email)
+  }
   await expect(guide.locator('article img')).toHaveCount(2)
   await expect
     .poll(() =>
