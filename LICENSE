@@ -1,4 +1,4 @@
-Stack to Source License 1.0
+Stack to Source License 1.1
 
 Copyright (c) 2026 maimedlord and contributors
 Original project https://github.com/maimedlord/stack-to-source
@@ -11,35 +11,65 @@ derivative works that contain protected material from the project, even if
 renamed or substantially changed. The conditions below apply to every such
 version.
 
+These terms apply to material offered under version 1.1. They do not
+change permissions already granted under a different license or version.
+
 Third-party material remains under its own licenses. This license places no
 restrictions on the repositories you analyze, your own data or independent
 work you produce using the Software simply because you used it.
 
-2. Permission
+2. Permission to use the Software in paid work
 
-Each copyright holder grants you worldwide, nonexclusive, royalty-free
-permission to use, run, study, copy, modify, combine, publish, distribute
-and host the Software in source or executable form, subject to the conditions
-below. You may keep your modifications private.
+Subject to the conditions below, each copyright holder grants you
+worldwide, nonexclusive, royalty-free permission to run, study, copy,
+modify, combine, publish, distribute and host the Software in source or
+executable form. You may keep your modifications private.
 
 Individuals and organizations, including for-profit businesses, may use
-the Software internally and in paid professional work. You may earn a
-salary, charge for work done using the Software, and sell independent
-products you develop with it.
+the Software as a tool in their work. You may earn a salary, charge a
+client for work on the client's own systems or code, and sell independent
+products you develop with the Software. For example, you may charge for
+tracing a client's checkout flow, explaining it to the client's staff,
+diagnosing a defect or improving the client's application.
+
+You may install and configure your own working copy for these purposes.
+A client may ask you to use the Software. These permissions do not extend
+to charging for the Software or for the services described in section 3.
 
 3. No monetization of the Software or its forks
 
-You may not sell, rent, license for a fee or otherwise earn revenue or
-receive compensation for providing, distributing or making the Software,
-its features or access to it available. This includes paid downloads,
-hosted access, subscriptions, paid editions, feature unlocks, advertising
-in the Software, and sponsorships or tips tied to providing the Software.
+As a condition of every permission granted by this license, you may not
+exercise that permission to offer, supply or help another person supply
+any of the following for compensation or revenue, directly or indirectly.
 
-You may not evade this condition by rebranding a fork, placing it behind
-a paywall, or including it as a paid benefit of another product or service.
-The restriction applies even when the Software is not separately priced.
-Being paid to use the Software in your work is permitted. Charging others
-for the Software or access to it is prohibited.
+(a) The Software or access to it, including a copy, a hosted instance,
+    a subscription, a paid edition, an update, a feature or an unlock.
+
+(b) Services specifically for the Software, including installation,
+    configuration, deployment, hosting, integration, migration, operation,
+    maintenance, troubleshooting, support, training or certification.
+
+(c) Changes to the Software, including fixes, custom features, ports,
+    extensions or a tailored fork. This applies even if a change is made
+    privately for one customer or later released to everyone for free.
+
+This restriction covers money and other things of value, including fees,
+commissions, advertising revenue, sponsorships, donations and tips tied
+to the Software or the activities above. It applies even if payment is
+optional, goes to someone else, is described as a charge for labor, or is
+part of a larger package with no separate price for the Software.
+
+Compensation for the independent work described in section 2 is allowed.
+For example, an engineer may be paid to fix a company's checkout code.
+A paid assignment to fix the Stack to Source analyzer itself is covered
+by this restriction. You may still provide free, uncompensated help or
+improvements under the other terms of this license.
+
+This public license grants no right to commercialize the Software. The
+restrictions in this section do not limit Alex Haas (GitHub user
+maimedlord) in exercising or licensing rights he owns or is separately
+authorized to exercise or license. He may offer commercial terms in the
+future. This provision does not transfer anyone else's rights to him.
 
 4. Credit and redistribution
 

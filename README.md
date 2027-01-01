@@ -204,7 +204,11 @@ For professional inquiries, contact [mralexhaas@gmail.com](mailto:mralexhaas@gma
 
 ## License
 
-Stack to Source is **source-available** under the [Stack to Source License 1.0](LICENSE). You can use it at work, modify it and share it for free with attribution. You can earn money from work you do with the app. You may not monetize the app itself or a fork, including through paid hosting or paid features.
+Stack to Source is **source-available** under the [Stack to Source License 1.1](LICENSE). You can use it at work, modify it and share it for free with attribution.
+
+You can charge a client to trace, explain or improve the client's own code. This license prohibits charging for Stack to Source or its forks, including paid hosting, installation, customization, maintenance, support and training. The restriction also covers bundled fees, advertising revenue, sponsorships, donations and tips tied to the app or those services.
+
+Alex Haas retains the option to offer separate commercial terms for rights he controls. Version 1.1 does not change permissions already granted under earlier terms.
 
 Keep the copyright and attribution notices intact. Include the license and the following credit with each distributed copy. Make both accessible in the interface when sharing or hosting the app. Identify modified versions as modified.
 

@@ -61,3 +61,7 @@ Parcel Harbor was created for the recording. [Start Stack to Source](../README.m
 5. Switch to **INSERT INTO orders** at the last step. Press **[** to work backwards from the [orders table](../examples/marketplace/postgres/schema.sql#L8-L12) to the [insert](../examples/marketplace/api/services/orders.py#L8). **Copy journey references** gives you the selected branch's file paths and line numbers.
 
 To compare the detected journey with a hand-picked sequence, choose **Back to explorer → Feature paths → Checkout**. This saved path visits both writes in a single tour. [How to interpret the evidence](../README.md#what-the-evidence-means)
+
+## Using Stack to Source at work
+
+You can use Stack to Source to trace and explain a client's checkout flow for a fee. The [Stack to Source License 1.1](../LICENSE) prohibits charging for the viewer, its forks or services such as training people to use the viewer. See the [license summary and attribution requirements](../README.md#license).

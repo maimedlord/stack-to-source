@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).first()
 const node = (p: Page, id: string) => p.locator('[data-node="' + id + '"]').first()
@@ -232,6 +233,10 @@ test('help opens the local illustrated guide and keeps the current map in its ta
     page.getByRole('link', { name: 'Open the illustrated guide' }).click(),
   ])
   await expect(guide.getByRole('heading', { name: 'Stack to Source user guide' })).toBeVisible()
+  await expect(guide.getByRole('link', { name: 'Stack to Source License 1.1' })).toHaveAttribute(
+    'href',
+    '/license.txt',
+  )
   const walkthrough = /Watch the Parcel Harbor walkthrough on YouTube/
   const video = await page.getByRole('link', { name: walkthrough }).getAttribute('href')
   expect(video).toMatch(/^https:\/\/youtu\.be\/[\w-]{11}$/)
@@ -298,9 +303,16 @@ test('the map identifies its source and serves both the project terms and third-
   expect(license.status()).toBe(200)
   expect(license.headers()['content-type']).toContain('text/plain')
   const terms = await license.text()
-  expect(terms).toContain('Stack to Source License 1.0')
+  expect(terms).toBe(await readFile('LICENSE', 'utf8'))
+  expect(terms).toContain('Stack to Source License 1.1')
   expect(terms).toContain('No monetization of the Software or its forks')
   expect(terms).toContain('for-profit businesses')
+  const text = terms.replace(/\s+/g, ' ')
+  expect(text).toContain("charge a client for work on the client's own systems or code")
+  expect(text).toContain('Services specifically for the Software')
+  expect(text).toContain('support, training or certification')
+  expect(text).toContain('Changes to the Software, including fixes, custom features')
+  expect(text).toContain('Alex Haas (GitHub user maimedlord)')
   const notices = await (await request.get('/third-party-notices.txt')).text()
   for (const name of [
     '@fontsource-variable/inter',
