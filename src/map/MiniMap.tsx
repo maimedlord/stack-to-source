@@ -60,7 +60,7 @@ export function MiniMap({ scene, camera }: { scene: Scene; camera: Controller })
                   width={c.box.w}
                   height={c.box.h}
                   rx="5"
-                  fill={fill}
+                  fill={colors[scene.model.items.get(c.id)!.role]}
                   opacity=".38"
                 />
               ))}
@@ -73,9 +73,9 @@ export function MiniMap({ scene, camera }: { scene: Scene; camera: Controller })
           width={Math.max(30, rw)}
           height={Math.max(30, rh)}
           rx="15"
-          fill="#96f5d9"
+          fill="var(--selection, #96f5d9)"
           fillOpacity=".04"
-          stroke="#a4b3c2"
+          stroke="var(--selection, #a4b3c2)"
           strokeOpacity=".83"
           strokeWidth="9"
         />

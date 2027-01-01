@@ -1,5 +1,6 @@
 export type Kind = 'system' | 'service' | 'folder' | 'group' | 'file' | 'symbol'
-export type Role = 'web' | 'gateway' | 'api' | 'postgres' | 'redis' | 'worker' | 'config' | 'normal'
+export type Role =
+  'web' | 'gateway' | 'api' | 'postgres' | 'redis' | 'queue' | 'worker' | 'config' | 'normal'
 export type SymbolType =
   'function' | 'class' | 'method' | 'table' | 'route' | 'section' | 'view' | 'type'
 export type Relation =

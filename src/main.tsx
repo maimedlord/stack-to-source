@@ -33,7 +33,8 @@ import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './w
 import { createScene } from './map/layout'
 import type { StepLink } from './map/guided'
 import { GuideSettingsProvider, useGuideSettings } from './ui/ZoomSpeed'
-import { JourneySettings } from './ui/JourneySettings'
+import { SettingsDialog } from './ui/JourneySettings'
+import { AppearanceProvider } from './ui/AppearanceProvider'
 import { usePlayback } from './ui/Playback'
 import { Stage, type MapApi } from './map/Stage'
 import { Rail, type Side } from './ui/Rail'
@@ -45,6 +46,8 @@ import { journeyMap, pathConnection, CompactJourney, useJourneyFilters, type Jum
 import './ui/dialogs.css'
 import './ui/journeys.css'
 import './ui/timing.css'
+import './ui/themes.css'
+import './ui/appearance.css'
 
 type Modal =
   | { kind: 'help' | 'open' | 'find' | 'settings' }
@@ -184,7 +187,7 @@ function TopBar({
         <button
           className="icon-btn settings-launch"
           aria-label="Settings"
-          title="Settings · Journey timing"
+          title="Settings · Journey timing and appearance"
           onClick={onSettings}
         >
           <Settings size={18} />
@@ -697,7 +700,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
               }
             />
           )}
-          {modal.kind === 'settings' && <JourneySettings close={close} />}
+          {modal.kind === 'settings' && <SettingsDialog close={close} />}
           {modal.kind === 'help' && <Help close={close} model={model} />}
           {modal.kind === 'newpath' && (
             <CreatePath
@@ -886,7 +889,9 @@ function App() {
   )
 }
 createRoot(document.getElementById('root')!).render(
-  <GuideSettingsProvider>
-    <App />
-  </GuideSettingsProvider>,
+  <AppearanceProvider>
+    <GuideSettingsProvider>
+      <App />
+    </GuideSettingsProvider>
+  </AppearanceProvider>,
 )

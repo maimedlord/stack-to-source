@@ -124,7 +124,7 @@ Static analysis can miss runtime URLs, conditional middleware, indirect callback
 Select **Open repository → Choose a folder** and choose a project or subtree. The browser may use the word *upload* in its permission prompt. The viewer reads the selected files locally in your tab and does not upload them or execute their contents.
 
 - Choose **Attach configuration** in the Explorer or **Open repository → Attach service files** to add files outside the repository, such as a systemd unit, an Nginx proxy configuration or PostgreSQL and Redis settings. Compose files inside the repository are recognized automatically.
-- Select a folder and choose **Map as service** to give it a name, role and port. Add a connection from the inspector if the analyzer missed one.
+- Select a folder and choose **Map as service** to give it a name, role and port. Use **Message queue** for a broker the map hasn't identified. Stack to Source recognizes common broker names such as RabbitMQ, Kafka and ActiveMQ in Compose services and top-level folders. Add a connection from the inspector if the analyzer missed one.
 - Use **+** next to **Feature paths** to choose files, functions and services in the order you want to visit them. Name the path and select **Save path**. This lets you follow asynchronous work, such as a queue publisher and a worker, even when the analyzer cannot connect them.
 
 Browser selections are snapshots. Reopen the folder to load changes or after refreshing the page. The project menu keeps recent selections in memory until you reload or close the tab. Handwritten labels, connections and feature paths are stored in this browser's local storage for the viewer address and project identity. These may include file paths and symbol names. Clearing site data removes the annotations. The viewer does not put source file contents into local storage.
@@ -161,6 +161,14 @@ Open [the map on port 4174](http://127.0.0.1:4174/). Replace the example paths w
 The Explorer and breadcrumbs track your position. The minimap shows the area in view. Change connection visibility from the **Connections** menu.
 
 Press **?** for Help and shortcuts, or tap the question mark in the bottom bar on a phone. Help links to the Parcel Harbor video. In the production build, choose **Open the illustrated guide** to read the [local guide](http://127.0.0.1:4173/guide) in a new tab.
+
+## Themes and colors
+
+Open **Settings → Appearance**. **Original** keeps the familiar dark map and is the default. Choose **Midnight**, **Daylight**, **Dusk** or **High contrast** to change the map, Explorer, minimap, source reader and controls together. Switch between **HTTP** and **SQL** in the live preview to see which files, connection and source line stand out.
+
+- Click a swatch or enter a six-digit hex color. You can change colors for web clients, API servers, databases, caches, gateways, message queues, workers, configuration and general services. **Active connection**, **Selected file** and **Source highlight** are independent. A dashed outline and a message flag low contrast or similar colors.
+- Each preset remembers your edits automatically in this browser at this viewer address. If storage is unavailable, edits last until you reload or close the tab. **Reset colors** restores the current preset. **Restore defaults** clears all appearance edits and returns to **Original**. Neither affects journey timing.
+- **Export theme** downloads a JSON file containing the active preset and its colors. It contains no project names, paths, code or timing settings. Use **Import theme** to apply it in another browser. Importing replaces the colors for that preset. Choose **Undo** immediately to recover the previous settings. Files must be Stack to Source themes of 16 KiB or less. If a file fails validation, your current colors stay in place.
 
 ## How to read the map
 
