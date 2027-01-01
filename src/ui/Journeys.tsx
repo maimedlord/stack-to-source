@@ -1,3 +1,12 @@
+import {
+  EvidenceSummary,
+  JourneyFilters,
+  origins,
+  destinations,
+  statusLabel,
+  deploymentLabel,
+} from './JourneyEvidence'
+import { journeyStatus } from '../model'
 import { CopyButton } from './Source'
 import { ZoomSpeedPicker } from './ZoomSpeed'
 import type { StepLink } from '../map/guided'
@@ -48,6 +57,7 @@ const kinds = {
   sql: ['SQL statement', Database, 'SQL'],
   table: ['Database schema', Table2, 'SQL'],
   store: ['Data store', Database, 'Data'],
+  response: ['Response', CodeXml, 'Return'],
 } as const
 
 function hopLabel(a: Hop, b: Hop) {
@@ -55,7 +65,7 @@ function hopLabel(a: Hop, b: Hop) {
     ? 'Start'
     : a.kind === 'proxy'
       ? 'Proxy'
-      : b.kind === 'handler' && a.kind === 'request'
+      : (b.kind === 'handler' || b.kind === 'service') && a.kind === 'request'
         ? 'HTTP'
         : kinds[b.kind][2]
 }
@@ -117,16 +127,65 @@ export function journeyMap(view: JourneyView) {
   return { path, links }
 }
 
-export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; focus?: string }) {
+export function useJourneyFilters(model: Model, focus = false) {
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(6)
-  const items = useMemo(() => {
+  const [origin, setOrigin] = useState(
+    !focus && model.journeys.some((j) => j.origin === 'browser') ? 'browser' : '',
+  )
+  const [application, setApplication] = useState('*')
+  const [status, setStatus] = useState('')
+  return {
+    query,
+    setQuery,
+    limit,
+    setLimit,
+    origin,
+    setOrigin,
+    application,
+    setApplication,
+    status,
+    setStatus,
+  }
+}
+export function JourneyList({
+  model,
+  jump,
+  focus,
+  filters,
+}: {
+  model: Model
+  jump: Jump
+  focus?: string
+  filters?: ReturnType<typeof useJourneyFilters>
+}) {
+  const local = useJourneyFilters(model, !!focus)
+  const {
+    query,
+    setQuery,
+    limit,
+    setLimit,
+    origin,
+    setOrigin,
+    application,
+    setApplication,
+    status,
+    setStatus,
+  } = filters || local
+  const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
     return model.journeys.flatMap((j) => {
+      if (
+        !focus &&
+        ((origin && j.origin !== origin) || (application !== '*' && j.application !== application))
+      )
+        return []
       const branch = j.branches.findIndex(
         (b) =>
           (!term ||
             j.name.toLowerCase().includes(term) ||
+            j.site.file.toLowerCase().includes(term) ||
+            j.application.toLowerCase().includes(term) ||
             b.name.toLowerCase().includes(term) ||
             b.hops.some(
               (h) =>
@@ -140,7 +199,13 @@ export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; 
       )
       return branch < 0 ? [] : [{ j, branch }]
     })
-  }, [model, focus, query])
+  }, [model, focus, query, origin, application])
+  const items = filtered.filter(({ j }) => focus || !status || journeyStatus(j) === status)
+  const showFilters =
+    !focus &&
+    (model.journeys.length > 6 ||
+      new Set(model.journeys.map((j) => j.origin)).size > 1 ||
+      new Set(model.journeys.map((j) => j.application)).size > 1)
   if (focus && !items.length) return null
   if (!model.journeys.length) return null
   const duplicates = new Set<string>()
@@ -154,6 +219,29 @@ export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; 
       <h3>
         Request journeys <span>{items.length}</span>
       </h3>
+      {showFilters && (
+        <JourneyFilters
+          all={model.journeys}
+          visible={filtered.map((x) => x.j)}
+          origin={origin}
+          status={status}
+          application={application}
+          onOrigin={(s) => {
+            setOrigin(s)
+            setLimit(6)
+            setStatus('')
+          }}
+          onApplication={(s) => {
+            setApplication(s)
+            setLimit(6)
+            setStatus('')
+          }}
+          onStatus={(s) => {
+            setStatus(s)
+            setLimit(6)
+          }}
+        />
+      )}
       {!focus && model.journeys.length > 6 && (
         <label className="journey-search">
           <Search size={13} />
@@ -170,7 +258,7 @@ export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; 
       )}
       {items.slice(0, limit).map(({ j, branch }) => {
         const path = j.branches[branch]
-        const origin = path.hops.find((h) => h.kind === 'request')!.proof[0]
+        const origin = j.site
         const code = origin.file + ':' + origin.line
         const extra = duplicates.has(j.name)
         return (
@@ -186,16 +274,23 @@ export function JourneyList({ model, jump, focus }: { model: Model; jump: Jump; 
               origin.line +
               ' · ' +
               path.name +
-              (path.gaps.length ? ' · Partial' : '')
+              ' · ' +
+              origins[j.origin] +
+              ' · ' +
+              destinations[journeyStatus(j)]
             }
             onClick={() => jump(j, -1, branch)}
           >
             <b className={'method ' + j.method}>{j.method}</b>
             <span>
               {j.url}
-              {extra && <small>{code}</small>}
+              {(extra || showFilters) && (
+                <small>
+                  {[j.application, origins[j.origin], basename(code)].filter(Boolean).join(' · ')}
+                </small>
+              )}
             </span>
-            {path.gaps.length > 0 ? (
+            {journeyStatus(j) === 'partial' ? (
               <CircleAlert className="gap-mark" size={13} aria-label="Partial" />
             ) : (
               <ChevronRight size={14} />
@@ -258,13 +353,22 @@ export function journeyText({ journey, branch }: JourneyView) {
   return [
     journey.name + ' → ' + name,
     'Inferred from source and configuration in Stack to Source.',
+    [
+      origins[journey.origin],
+      journey.application,
+      statusLabel(journey.branches[branch]),
+      deploymentLabel(journey),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    ...journey.deploymentNotes,
     '',
     ...hops.flatMap((hop, i) => [
       i + 1 + '. ' + kinds[hop.kind][0] + ' · ' + hop.title,
       ...hop.proof.map(reference),
     ]),
     ...(gaps.length ? ['', 'Gaps', ...gaps.map((g) => '- ' + g)] : []),
-    ...(review?.length ? ['', 'Possible matches to review', ...review.map(reference)] : []),
+    ...(review?.length ? ['', 'Source lines to review', ...review.map(reference)] : []),
   ].join('\n')
 }
 export function JourneyPanel({
@@ -281,17 +385,25 @@ export function JourneyPanel({
   const active = hops[index]
   const next = (ix: number) => jump(j, ix, branch)
   const amount = hops.reduce((v, h) => v + h.proof.length, 0)
-  const summary = hops.some((h) => h.kind === 'table')
-    ? 'Schema found'
-    : hops.some((h) => h.kind === 'sql')
-      ? 'SQL found'
-      : j.matched
-        ? 'Handler found'
-        : hops.some((h) => h.kind === 'service')
-          ? 'Service found'
-          : hops.some((h) => h.kind === 'proxy')
-            ? 'Proxy found'
-            : 'Request only'
+  const branchName = (b: typeof current) => {
+    if (!j.branches.some((other) => other !== b && other.name === b.name)) return b.name
+    const line = b.hops.find((h) => h.kind === 'sql')?.proof[0]
+    return line ? b.name + ' · ' + basename(line.file) + ':' + line.line : b.name
+  }
+  const summary =
+    current.status === 'response'
+      ? 'Response found'
+      : hops.some((h) => h.kind === 'table')
+        ? 'Schema found'
+        : hops.some((h) => h.kind === 'sql')
+          ? 'SQL found'
+          : j.matched
+            ? 'Handler found'
+            : hops.some((h) => h.kind === 'service')
+              ? 'Service found'
+              : hops.some((h) => h.kind === 'proxy')
+                ? 'Proxy found'
+                : 'Request only'
   useLayoutEffect(() => {
     const el = list.current
     if (!el) return
@@ -329,7 +441,8 @@ export function JourneyPanel({
             >
               {j.branches.map((b, i) => (
                 <option key={i} value={i}>
-                  {b.name} ({i + 1} of {j.branches.length})
+                  {branchName(b)} ({i + 1} of {j.branches.length})
+                  {b.status === 'partial' ? ' · Partial' : ''}
                 </option>
               ))}
             </select>
@@ -378,6 +491,13 @@ export function JourneyPanel({
         </div>
       </div>
       <div className="journey-body" ref={list}>
+        <EvidenceSummary
+          key={j.id + ':' + branch}
+          journey={j}
+          branch={current}
+          jump={next}
+          attach={attach}
+        />
         {gaps.length > 0 ? (
           <details className="journey-gaps" key={j.id + ':' + branch} open={index < 0}>
             <summary>
@@ -393,16 +513,10 @@ export function JourneyPanel({
                 <ProofCards model={model} read={read} refs={current.review} />
               </div>
             ) : null}
-            {gaps.some((g) =>
-              /Nginx|systemd|upstream|service unit|target port|startup command|No schema definition/.test(
-                g,
-              ),
-            ) && (
-              <button className="text-btn" onClick={attach}>
-                <Settings2 size={13} />
-                Attach configuration
-              </button>
-            )}
+            <button className="text-btn" onClick={attach}>
+              <Settings2 size={13} />
+              Attach configuration
+            </button>
           </details>
         ) : null}
         <div className="journey-summary">
@@ -441,10 +555,7 @@ export function JourneyPanel({
             )
           })}
         </div>
-        <p className="journey-footnote">
-          Inferred from files. The startup command identifies the app a service launches. No live traffic
-          is recorded.
-        </p>
+        <p className="journey-footnote">Inferred from source files. No live traffic is recorded.</p>
       </div>
     </div>
   )

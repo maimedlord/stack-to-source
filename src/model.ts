@@ -26,7 +26,17 @@ export type Item = {
 export type Site = { file: string; line: number }
 export type Proof = Site & { label: string }
 export type HopKind =
-  'event' | 'request' | 'proxy' | 'service' | 'mount' | 'handler' | 'call' | 'sql' | 'table' | 'store'
+  | 'event'
+  | 'request'
+  | 'proxy'
+  | 'service'
+  | 'mount'
+  | 'handler'
+  | 'call'
+  | 'sql'
+  | 'table'
+  | 'store'
+  | 'response'
 export type Hop = {
   kind: HopKind
   node: string
@@ -34,18 +44,29 @@ export type Hop = {
   detail: string
   proof: [Proof, ...Proof[]]
 }
+export type Origin = 'browser' | 'test' | 'job' | 'client'
+export type Destination = 'database' | 'response' | 'partial'
+export type Deployment = 'configured' | 'unverified' | 'conflict'
 export type JourneyBranch = {
+  status: Destination
   name: string
   hops: Hop[]
   gaps: string[]
   review?: Proof[]
 }
 export type Journey = {
+  origin: Origin
+  application: string
+  // One logical request can have several independent destinations.
+  site: Site
+  deployment: Deployment
+  deploymentNotes: string[]
   id: string
   name: string
   method: string
   url: string
   matched: boolean
+  dynamicRequest?: boolean
   branches: JourneyBranch[]
 }
 export type Link = {
@@ -153,4 +174,16 @@ export function reference(model: Model, item: Item) {
 }
 export function firstLine(text: string, offset: number) {
   return 1 + text.slice(0, offset).split('\n').length - 1
+}
+
+// Summary counts use requests, never individual JOINs or helper paths.
+// An incomplete sibling leaves the whole request partial.
+export function journeyStatus(j: Journey): Destination {
+  if (!j.branches.length || j.branches.some((b) => b.status === 'partial')) return 'partial'
+  return j.branches.some((b) => b.status === 'database') ? 'database' : 'response'
+}
+export function journeyCounts(journeys: Journey[]) {
+  const counts = { database: 0, response: 0, partial: 0 }
+  for (const j of journeys) counts[journeyStatus(j)]++
+  return counts
 }

@@ -11,6 +11,7 @@ type Rule = {
 }
 export type Target = { host: string; port?: string }
 export type ProxyMatch = {
+  framework?: string
   url: string
   target?: Target
   refs: Proof[]
@@ -132,7 +133,7 @@ export class ProxyIndex {
           review: expressions.slice(0, 8).map((r) => proof(r.location, 'Candidate location')),
         }
       if (this.bad) return skip('An Nginx configuration could not be parsed.', [], true)
-      return skip('No matching Nginx location. Attach a proxy configuration to check this hop.')
+      return { url: path, refs: [] }
     }
     const servers = new Set(matches.map((r) => r.server))
     if (servers.size !== 1)

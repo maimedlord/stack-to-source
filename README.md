@@ -75,9 +75,30 @@ Change speed even during a move. Scroll, pinch or drag to take control of the ma
 
 A journey is a static explanation of a possible path. It cannot tell you which conditions were true during a particular request, whether a transaction committed or which deployment is running. The service startup command identifies the application. Traffic does not pass through systemd.
 
-The analyzer recognizes common JS/TS event handlers, `fetch` and method-based HTTP clients, local and loopback URLs, Nginx prefix and exact locations, single upstreams, systemd startup commands, Python route decorators, FastAPI routers and common Express registrations. It follows resolvable calls into database APIs and matches SQL names against `CREATE TABLE` and `CREATE VIEW` statements.
+**Source complete** means the selected destination has a continuous chain of cited source lines. For a browser journey that reaches a table, the chain starts at a browser event or a React effect, follows the frontend code into an HTTP request and handler, and ends at a database operation and its table or view declaration. Expand the summary above the steps to inspect individual stages. Select a stage to jump to its evidence.
 
-Runtime URLs, complex rewrites, middleware, generated queries, ORM mappings and dynamic imports can leave gaps. Include the client, backend, deployment files and schema together for the best results. The Explorer shows up to 250 requests. Traversal stops after 14 levels, 650 visits or 48 destinations per request and reports when a limit is reached.
+**Deployment unverified** is independent of source completeness. For example, an app served directly by an application server can have a complete source journey without Nginx or a systemd unit. A conflicting proxy rule, an external destination or an ambiguous handler can still prevent a route match. A configured launcher or local fallback is evidence of a possible setup. No runtime agent, database connection or logging change is required.
+
+### Read the counts
+
+On larger imports, use the origin selector to switch between **Browser**, **Test**, **Background job**, **API client** and **All origins**. The analyzer uses file locations and event evidence to classify origins. Where multiple apps are identified, use **All apps** to narrow the view. Search by route, caller file, function or table. The Explorer remembers your filters while you follow a journey.
+
+| Filter | What it counts |
+| --- | --- |
+| **To table** | A request with a traced operation and table or view, with no gaps in any reported destination. |
+| **Response** | A traced result such as a data response, file metadata or an in-memory update. These are counted separately from database journeys. |
+| **Partial** | A request with missing or conflicting evidence in at least one destination. Open it for details. |
+
+Each row represents a logical request at a call site. Multiple controls can use the same endpoint. A conditional URL can produce more than one row when both alternatives are known. A retry within the same helper and multiple SQL operations behind one request do not increase the request count. Choose a destination to inspect each operation independently. A complete branch can appear inside a request that also has an incomplete branch.
+
+### What the analyzer follows
+
+- **Browser** — DOM and JSX event bindings, React effects, imported hooks, callback props, context actions, and calls to shared `fetch` or method-based clients. Supported expressions include literal paths, parameter segments, string concatenation, simple URL builders and method defaults.
+- **Routing** — local and loopback paths, root-relative app entry points, static Next.js rewrites, Nginx locations and upstreams, systemd commands, Uvicorn launchers, FastAPI application factories, mounted routers, explicit registration callbacks and common Express registrations. Application boundaries help separate identical routes and schemas.
+- **Backend** — directly resolved helpers, Python class instances, typed and injected services, forwarded arguments and selected thread-pool callbacks.
+- **Storage** — executed SQL, joins, `CREATE TABLE` and `CREATE VIEW` declarations in SQL files or embedded schema scripts, and supported SQLAlchemy statements linked to `__tablename__`. Unused SQL examples do not establish an operation.
+
+Static analysis can miss runtime URLs, conditional middleware, indirect callbacks, generated queries, complex ORM relationships and dynamically loaded code. The counts describe discovered requests and destinations. They do not measure the share of all possible runtime paths. Unknown steps stay open for review. The Explorer shows up to 250 local requests. Database tracing checks shorter paths first and reports when it reaches a limit of 22 call levels, 1,200 visits, 3,600 queued paths or 96 destinations per request.
 
 ## Map a repository
 

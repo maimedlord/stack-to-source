@@ -1,6 +1,6 @@
 import { parser as js } from '@lezer/javascript'
 import { parser as py } from '@lezer/python'
-import type { SyntaxNode } from '@lezer/common'
+import type { SyntaxNode, Tree } from '@lezer/common'
 import type { SymbolType } from '../model'
 import { language } from './filter'
 import { SqlCalls, schemaIn, type QueryRef } from './sql'
@@ -13,6 +13,14 @@ export function parserFor(lang: string) {
   if (lang === 'TypeScript') return ts
   if (lang === 'TSX') return tsx
   if (lang === 'JSX' || lang === 'JavaScript') return jsx
+}
+
+export function jsFunction(n: SyntaxNode, read: (node: SyntaxNode | null) => string) {
+  const direct = n.getChild('ArrowFunction') || n.getChild('FunctionExpression')
+  if (direct) return direct
+  const hook = n.getChild('CallExpression')
+  if (hook && /^(?:React\.)?useCallback$/.test(read(hook.firstChild)))
+    return hook.getChild('ArgList')?.getChild('ArrowFunction')
 }
 
 export type Definition = {
@@ -29,6 +37,7 @@ export type Http = {
   method: string
   url: string
   line: number
+  offset?: number
   methodLine?: number
   handlerLine?: number
   inline?: EventSource
@@ -38,9 +47,31 @@ export type Http = {
   dynamic?: boolean
 }
 type Mount = { parent: string; child: string; prefix: string | null; line: number }
-type EventSource = { event: string; line: number; label?: string }
+// Custom callbacks such as onSaved require an invocation in the child.
+export const browserEvent = (name: string) =>
+  /^on(?:Click|DoubleClick|AuxClick|Submit|Input|BeforeInput|Change|Reset|Blur|Focus|Invalid|Select|Key(?:Up|Down|Press)|Mouse(?:Up|Down|Enter|Leave|Move|Over|Out)|Touch(?:Start|Move|End|Cancel)|Pointer(?:Up|Down|Enter|Leave|Move|Over|Out|Cancel)|ContextMenu|Wheel|Scroll|Drag(?:Start|End|Enter|Leave|Over)?|Drop|Paste|Cut|Copy|Load|Error|Toggle|Play|Pause|Ended)(?:Capture)?$/.test(
+    name,
+  )
+export function propCallback(n: SyntaxNode, read: (node: SyntaxNode | null) => string) {
+  const component = read(n.parent?.getChild('JSXIdentifier') || null)
+  const prop = read(n.getChild('JSXIdentifier'))
+  const fn = n.getChild('JSXEscape')?.getChild('ArrowFunction')
+  if (
+    !fn ||
+    !prop ||
+    !/^[A-Z]/.test(component) ||
+    browserEvent(prop) ||
+    fn.lastChild?.name !== 'CallExpression'
+  )
+    return
+  return { name: component + '.' + prop, fn }
+}
+export type EventSource = { event: string; line: number; label?: string }
 type Trigger = EventSource & { handler: string }
 export type Facts = {
+  // Kept only while building the model, never transferred to the UI.
+  tree?: Tree
+  lineAt: (offset: number) => number
   defs: Definition[]
   imports: ImportFact[]
   calls: Ref[]
@@ -109,6 +140,7 @@ export function analyzeFile(path: string, text: string): Facts {
   const lineAt = indexLines(text)
   const lines = text.split('\n')
   const info: Facts = {
+    lineAt,
     defs: [],
     imports: [],
     calls: [],
@@ -125,7 +157,7 @@ export function analyzeFile(path: string, text: string): Facts {
   const get = (n: SyntaxNode | null) => (n ? text.slice(n.from, n.to) : '')
   function jsxEvent(attr: SyntaxNode): EventSource | undefined {
     const event = get(attr.getChild('JSXIdentifier'))
-    if (!/^on[A-Z]\w+$/.test(event)) return
+    if (!browserEvent(event)) return
     const tag = attr.parent
     const child = tag?.nextSibling
     const title =
@@ -169,6 +201,7 @@ export function analyzeFile(path: string, text: string): Facts {
   }
   if (parser) {
     const tree = parser.parse(text)
+    info.tree = tree
     const sql = /\b(?:select|delete|update|insert|replace)\b/i.test(text)
       ? new SqlCalls(get, lineAt)
       : undefined
@@ -200,6 +233,8 @@ export function analyzeFile(path: string, text: string): Facts {
           }
         if (t === 'JSXAttribute') {
           const event = jsxEvent(n)
+          const callback = propCallback(n, get)
+          if (callback) define(callback.name, 'function', line, lineAt(n.to - 1), 'Callback prop')
           const raw = get(n.getChild('JSXEscape'))
           const direct =
             raw.match(/^\{\s*([\w$]+)\s*\}$/) ||
@@ -212,11 +247,7 @@ export function analyzeFile(path: string, text: string): Facts {
           return false
         }
         if (declarations[t]) {
-          if (
-            t === 'VariableDeclaration' &&
-            !(n.getChild('ArrowFunction') || n.getChild('FunctionExpression'))
-          )
-            return
+          if (t === 'VariableDeclaration' && !jsFunction(n, get)) return
           const name = get(
             n.getChild(python ? 'VariableName' : 'VariableDefinition') ||
               n.getChild('PropertyDefinition') ||
@@ -228,7 +259,7 @@ export function analyzeFile(path: string, text: string): Facts {
           for (const decorator of decorated.getChildren('Decorator')) {
             const raw = get(decorator)
             const route = raw.match(
-              /^@([\w.]+)\.(get|post|put|patch|delete|options|head|route|api_route)\s*\(\s*(?:path\s*=\s*)?["']([^"']+)["']\s*(?=[,)])/i,
+              /^@([\w.]+)\.(get|post|put|patch|delete|options|head|route|api_route)\s*\(\s*(?:path\s*=\s*)?["']([^"']*)["']\s*(?=[,)])/i,
             )
             if (!route) continue
             const [, router, verb, url] = route
@@ -354,7 +385,12 @@ export function analyzeFile(path: string, text: string): Facts {
                 if (options.name !== 'ObjectExpression') method = '?'
                 else
                   for (let p = options.firstChild; p; p = p.nextSibling) {
-                    if (p.name === 'Spread' || get(p).startsWith('...')) method = '?'
+                    if (
+                      p.name === 'Spread' ||
+                      get(p).startsWith('...') ||
+                      (p.name === 'Property' && get(p).startsWith('['))
+                    )
+                      method = '?'
                     if (p.name !== 'Property' || !/^["']?method["']?$/.test(get(p.firstChild))) continue
                     method =
                       get(p)
@@ -371,6 +407,7 @@ export function analyzeFile(path: string, text: string): Facts {
                 method,
                 url,
                 line,
+                offset: n.from,
                 methodLine,
                 browser: !python,
                 inline: python ? undefined : inlineEvent(n),

@@ -19,7 +19,18 @@ export function requestTarget(url: string) {
 export type Binding = { target: string; name: string; line: number }
 type Parent = { id: string; prefix: string | null; refs: Proof[] }
 type Handler = { id?: string; file: string; route: Http; owner?: Item; refs: Proof[] }
-export type Client = { path: string; req: Http; from: Item }
+export type Client = {
+  path: string
+  req: Http
+  from: Item
+  // Expanded wrapper calls retain both the invocation and the transport.
+  via?: import('../model').Link[]
+  trigger?: { title: string; detail: string; refs: Proof[]; node: string }
+  support?: Proof[]
+  site?: import('../model').Site
+  reason?: string
+  unresolvedMethodOnly?: boolean
+}
 export type Endpoint = {
   owner: Item
   route: Http
@@ -38,6 +49,23 @@ export class HttpIndex {
   private prefixLines = new Map<string, Proof>()
   private parents = new Map<string, Parent[]>()
   private handlers: Handler[] = []
+  private entry = new Map<string, Proof[]>()
+  private needsMount = new Set<string>()
+  application(file: string, app: string, refs: Proof[]) {
+    this.entry.set(routerId(file, app), refs)
+  }
+  expectMount(file: string, variable: string) {
+    this.needsMount.add(routerId(file, variable))
+  }
+  mounted(file: string, variable: string, root: string, app: string, refs: Proof[]) {
+    const id = routerId(file, variable)
+    const parent = routerId(root, app)
+    if (id === parent) return
+    const list = this.parents.get(id) || []
+    if (!list.some((p) => p.id === parent && p.prefix === ''))
+      list.push({ id: parent, prefix: '', refs })
+    this.parents.set(id, list)
+  }
   readonly clients: Client[] = []
 
   addFile(
@@ -106,7 +134,9 @@ export class HttpIndex {
       const refs = line ? [line] : []
       const parents = this.parents.get(id)
       const [root, app] = id.split('\0')
-      if (!parents) return [{ prefix: own || '', root, app, refs }]
+      if (!parents && this.needsMount.has(id) && !this.entry.has(id)) return []
+      if (!parents)
+        return [{ prefix: own || '', root, app, refs: [...(this.entry.get(id) || []), ...refs] }]
       visiting.add(id)
       const result: MountPath[] = []
       for (const mount of parents) {

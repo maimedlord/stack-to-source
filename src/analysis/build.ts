@@ -1,3 +1,7 @@
+import { Applications, SourceFile, testFile, type Sources } from './source'
+import { wirePython } from './wiring'
+import { pythonCalls } from './python'
+import { collectSchemas, mappedQueries, type Schema } from './database'
 import { parseDocument } from 'yaml'
 import {
   type Model,
@@ -18,7 +22,7 @@ import {
 } from '../model'
 import { type Facts, analyzeFile } from './parse'
 import { language } from './filter'
-import { HttpIndex, type Binding } from './http'
+import { HttpIndex } from './http'
 import { ProxyIndex } from './nginx'
 import { starts } from './systemd'
 import { inferJourneys, type Query, type EventBinding } from './journeys'
@@ -420,6 +424,10 @@ export function buildModel(request: BuildRequest): Model {
       for (const id of batch) items.get(id)!.parent = group.id
     }
   }
+  const sources: Sources = new Map()
+  for (const [path, facts] of analysis)
+    sources.set(path, new SourceFile(model, path, facts, symbols.get(path)!))
+  const apps = new Applications(sources)
   const seen = new Set<string>()
   function link(
     from: Item,
@@ -491,14 +499,8 @@ export function buildModel(request: BuildRequest): Model {
       python = file.lang === 'Python'
     const top = ancestors(model, file.id)[1]
     const syms = symbols.get(path) || []
-    const owner = (line: number) => {
-      let target = file
-      for (const sym of syms) {
-        if (sym.span!.start > line) break
-        if (sym.span!.end >= line) target = sym
-      }
-      return target
-    }
+    const source = sources.get(path)!
+    const owner = (line: number) => source.owner(line)
     if (file.lang === 'systemd') {
       const lines = files.get(path)!.split('\n')
       const commands = new Map(
@@ -566,7 +568,7 @@ export function buildModel(request: BuildRequest): Model {
       scope = dirname(scope)
     }
     localRoots.push('')
-    const bindings = new Map<string, Binding>()
+    const bindings = source.bindings
     for (const imp of facts.imports) {
       const base = absoluteImport(path, imp.spec, python)
       if (!base && !python) continue
@@ -598,7 +600,7 @@ export function buildModel(request: BuildRequest): Model {
     http.addFile(path, facts, syms, file, bindings, findSymbol)
     for (const trig of facts.triggers) {
       const bound = bindings.get(trig.handler)
-      const target = findSymbol(bound?.target || path, bound?.name || trig.handler)
+      const target = bound ? findSymbol(bound.target, bound.name) : source.local(trig.handler, trig.line)
       if (target)
         events.push({
           owner: owner(trig.line),
@@ -610,43 +612,28 @@ export function buildModel(request: BuildRequest): Model {
           importLine: bound?.line,
         })
     }
-    for (const ref of facts.calls) {
-      const [first, method] = ref.name.split('.'),
-        bound = bindings.get(first)
-      const target = bound?.target || path
-      if (method && !bound && !['this', 'self'].includes(first)) continue
-      const local = method || (!bound || bound.name === 'default' ? first : bound.name)
-      const to =
-        findSymbol(target, local) || (bound?.name === 'default' ? items.get(fileID(target)) : undefined)
-      link(
-        owner(ref.line),
-        to,
-        ref.render ? 'renders' : 'calls',
-        ref.render ? 'renders' : 'calls',
-        path,
-        ref.line,
-        undefined,
-        bound ? [{ file: path, line: bound.line, label: 'Imported binding' }] : undefined,
-      )
-    }
+    if (!python)
+      for (const ref of facts.calls) {
+        const [first, method] = ref.name.split('.'),
+          bound = bindings.get(first)
+        const target = bound?.target || path
+        if (method && !bound && !['this', 'self'].includes(first)) continue
+        const local = method || (!bound || bound.name === 'default' ? first : bound.name)
+        const to =
+          (!bound ? source.local(local, ref.line) : findSymbol(target, local)) ||
+          (bound?.name === 'default' ? items.get(fileID(target)) : undefined)
+        link(
+          owner(ref.line),
+          to,
+          ref.render ? 'renders' : 'calls',
+          ref.render ? 'renders' : 'calls',
+          path,
+          ref.line,
+          undefined,
+          bound ? [{ file: path, line: bound.line, label: 'Imported binding' }] : undefined,
+        )
+      }
     for (const req of facts.requests) http.clients.push({ path, req, from: owner(req.line) })
-    for (const query of facts.sql) {
-      const candidates = tables.get(query.name.toLowerCase()) || []
-      const target = candidates.length === 1 ? candidates[0] : undefined
-      queries.push({ owner: owner(query.executeLine), file: path, query, target, candidates })
-      link(
-        owner(query.executeLine),
-        target,
-        'uses',
-        'SQL',
-        path,
-        query.line,
-        'Table name matched in SQL',
-        query.line !== query.executeLine
-          ? [{ file: path, line: query.executeLine, label: 'Database call' }]
-          : undefined,
-      )
-    }
     for (const e of facts.endpoints) {
       const proxy = e.kind === 'proxy' || e.kind === 'upstream'
       const role = e.kind.startsWith('postgres')
@@ -702,6 +689,84 @@ export function buildModel(request: BuildRequest): Model {
       }
     }
   }
+  const wiring = wirePython(sources, apps, http)
+  const python = pythonCalls(sources, wiring.mounts)
+  for (const { from, target, file, node, refs } of python.edges)
+    link(
+      from,
+      target,
+      'calls',
+      'calls',
+      file.path,
+      file.line(node),
+      undefined,
+      refs.length ? refs : undefined,
+    )
+  const embedded = collectSchemas(sources, wiring.schemas)
+  const schemaItems = new Map<Schema, Item>()
+  const sourceRefs = new Map<string, Proof[]>()
+  for (const schema of embedded) {
+    const { file: f, def: d } = schema
+    const base = symbolID(f.path, d.name)
+    const id = items.has(base) ? base + ':table:' + d.start : base
+    const item = add({
+      id,
+      name: d.name,
+      kind: 'symbol',
+      parent: f.file.id,
+      role: f.file.role,
+      children: [],
+      count: 0,
+      lang: f.file.lang,
+      file: f.path,
+      span: { start: d.start, end: d.end },
+      symbolType: d.type,
+      info: d.detail,
+    })
+    schemaItems.set(schema, item)
+    sourceRefs.set(id, schema.refs)
+    for (const key of new Set([d.name, d.qualified || d.name])) {
+      const name = key.toLowerCase()
+      if (!tables.has(name)) tables.set(name, [])
+      tables.get(name)!.push(item)
+    }
+  }
+  function database(f: SourceFile, query: Query['query'], mapped?: Schema, refs: Proof[] = []) {
+    const from = f.owner(query.executeLine)
+    const candidates = mapped
+      ? [schemaItems.get(mapped)!]
+      : apps
+          .local(f.path, tables.get(query.name.toLowerCase()) || [], (s) => s.file!)
+          .filter((s) => testFile(f.path) || !testFile(s.file!))
+    const target = candidates.length === 1 ? candidates[0] : undefined
+    const dep = python.dependencies.get(from.id)?.get(query.executor.split('.')[0]) || []
+    queries.push({
+      owner: from,
+      file: f.path,
+      query,
+      target,
+      candidates,
+      orm: !!mapped,
+      refs: [...refs, ...dep],
+      schemaRefs: target ? sourceRefs.get(target.id) : undefined,
+    })
+    link(
+      from,
+      target,
+      'uses',
+      'SQL',
+      f.path,
+      query.line,
+      mapped ? 'Mapped SQLAlchemy model' : 'Table name matched in SQL',
+      [
+        ...(query.line !== query.executeLine ? [f.proof(query.executeLine, 'Database call')] : []),
+        ...refs,
+        ...dep,
+      ],
+    )
+  }
+  for (const f of sources.values()) for (const query of f.facts.sql) database(f, query)
+  for (const q of mappedQueries(sources, embedded)) database(q.file, q.query, q.table, q.refs)
   model.journeys = inferJourneys(
     model,
     http,
@@ -709,6 +774,8 @@ export function buildModel(request: BuildRequest): Model {
     queries,
     events,
     addresses,
+    apps,
+    sources,
     (client, endpoint, label, refs) => {
       link(
         client.from,
@@ -732,14 +799,15 @@ export function traceRequests(model: Model): Pathway[] {
   const traces: Pathway[] = []
   const names = new Set<string>()
   for (const journey of model.journeys) {
-    if (!journey.matched || names.has(journey.name)) continue
+    const key = (journey.application ? journey.application + ' · ' : '') + journey.name
+    if (!journey.matched || names.has(key)) continue
     const hops = journey.branches[0].hops
     const deployed = hops.some((h) => h.kind === 'service')
     const steps = [...new Set(hops.filter((h) => deployed || h.kind !== 'mount').map((h) => h.node))]
-    names.add(journey.name)
+    names.add(key)
     traces.push({
-      id: 'route:' + journey.name,
-      name: journey.name,
+      id: 'route:' + key,
+      name: key,
       steps,
       inferred: true,
       color: '#8bcaf2',

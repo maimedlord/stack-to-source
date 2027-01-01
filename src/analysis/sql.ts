@@ -125,7 +125,19 @@ export class SqlCalls {
         if (!value || value.from >= arg.from) continue
         expr = value
       }
+      // A static FROM clause survives optional predicate or ordering suffixes.
+      // A concatenated relation name itself is never a complete identifier.
+      let prefix = false
+      while (
+        expr.name === 'BinaryExpression' &&
+        this.read(expr.firstChild?.nextSibling || null) === '+' &&
+        expr.firstChild
+      ) {
+        expr = expr.firstChild
+        prefix = true
+      }
       if (!['String', 'TemplateString', 'FormatString'].includes(expr.name)) continue
+      if (prefix && !/\s['"`]{1,3}$/.test(this.read(expr))) continue
       for (const q of queriesIn(this.read(expr), expr.from, this.lineAt)) {
         result.push({ ...q, executeLine: line, executor })
       }

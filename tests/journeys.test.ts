@@ -253,7 +253,7 @@ test('assigned schema names select only the right table and ambiguous or absent 
   assert.equal(both.hops.at(-1)!.kind, 'sql')
   assert.match(both.gaps.join(' '), /several/i)
 })
-test('without deployment files the evidence supports only a direct, partial code match', () => {
+test('an absent browser event and schema leave source gaps independent of deployment', () => {
   const b = journey([
     { path: 'web/request.js', text: 'fetch("/articles")' },
     {
@@ -265,7 +265,9 @@ test('without deployment files the evidence supports only a direct, partial code
     b.hops.map((h) => h.kind),
     ['request', 'handler', 'sql'],
   )
-  assert.match(b.gaps.join(' '), /Nginx.*systemd.*schema/)
+  assert.match(b.gaps.join(' '), /browser event.*schema/)
+  assert.doesNotMatch(b.gaps.join(' '), /Nginx|systemd/)
+  assert.equal(b.status, 'partial')
 })
 test('database calls carry execution and literal references without turning comments, prose or unused SQL into destinations', () => {
   const req = { path: 'ui/page.js', text: 'fetch("/totals")' }
