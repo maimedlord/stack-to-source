@@ -2,7 +2,7 @@
 
 **Zoom from an entire software system to a single line of code on one continuous map.**
 
-Created by [Alex Haas (@maimedlord)](https://github.com/maimedlord) · [mralexhaas@gmail.com](mailto:mralexhaas@gmail.com)
+Created by [Alex Haas (@maimedlord)](https://github.com/maimedlord) · [Professional inquiries](#about-the-creator)
 
 Point at a service and scroll to reveal its folders, files, functions and source in place. Follow a request to the database, then zoom back out to see how the code fits into the application. Stack to Source analyzes your files locally.
 
@@ -195,6 +195,12 @@ npm run verify
 | Automated checks | `tests/` |
 
 When reporting a problem, use a small reproducible example with invented data. Remove private paths, source code, tokens and credentials from screenshots and reports.
+
+## About the creator
+
+Stack to Source was created by Alex Haas. I'm interested in helping organizations understand, simplify and improve complex software systems.
+
+For professional inquiries, contact [mralexhaas@gmail.com](mailto:mralexhaas@gmail.com).
 
 ## License
 
