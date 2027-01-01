@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { arrival, connectionTime } from './guideClock'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first()
 const speed = (page: Page) => page.getByRole('combobox', { name: 'Zoom speed' })
@@ -27,19 +28,19 @@ test('all guided speeds pull back, highlight the correct link and arrive at the 
   await open(page)
   await expect(speed(page)).toHaveValue('default')
   await expect(speed(page).locator('option')).toHaveText([
-    'Default · 3.5 s',
+    'Default · 0.8 s/level',
     'Instant · No animation',
-    'Fast · 0.5 s',
-    'Normal · 1.5 s',
-    'Slow · 3 s',
-    'Presentation · 5 s',
+    'Fast · 0.125 s/level',
+    'Normal · 0.375 s/level',
+    'Slow · 0.75 s/level',
+    'Presentation · 1.25 s/level',
     'Customize timings…',
   ])
-  for (const [value, ms] of [
-    ['fast', 500],
-    ['normal', 1500],
-    ['slow', 3000],
-    ['presentation', 5000],
+  for (const [value, rate, pan, cue] of [
+    ['fast', 125, 90, 160],
+    ['normal', 375, 270, 480],
+    ['slow', 750, 540, 960],
+    ['presentation', 1250, 900, 1600],
   ] as const) {
     await speed(page).selectOption('instant')
     await page.locator('.hop.request .hop-button').click()
@@ -47,29 +48,29 @@ test('all guided speeds pull back, highlight the correct link and arrive at the 
     const first = await zoom(page)
     await speed(page).selectOption(value)
     await page.keyboard.press(']')
-    await page.clock.fastForward(ms / 5)
+    await page.clock.fastForward(rate)
     await expect(connection(page)).toHaveCount(0)
     const pullingBack = await zoom(page)
-    expect(pullingBack).toBeLessThan(first)
-    await page.clock.fastForward((ms * 3) / 10)
+    expect(Math.abs(pullingBack * 2 - first)).toBeLessThan(3)
+    await connectionTime(page, Math.min(150, cue / 2))
     await expect(connection(page)).toHaveAttribute('aria-label', 'Web client → Nginx · HTTP')
     const context = await zoom(page)
     expect(context).toBeLessThan(pullingBack)
     for (const rect of await connection(page).locator('rect').all()) {
       await expect(rect).toBeInViewport({ ratio: 0.98 })
     }
-    await page.clock.fastForward((ms * 3) / 10)
+    await page.clock.fastForward(cue + pan / 2 + rate)
     await expect(connection(page)).toHaveCount(0)
     const closingIn = await zoom(page)
     expect(closingIn).toBeGreaterThan(context)
-    await page.clock.fastForward(ms / 5 + 35)
+    await arrival(page, 200)
     await expect(line(page)).toContainText('proxy_pass http://api')
     expect(await zoom(page)).toBeGreaterThan(closingIn)
   }
   await page.keyboard.press('[')
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Web client → Nginx · HTTP')
-  await page.clock.fastForward(2600)
+  await arrival(page, 200)
   await expect(line(page)).toContainText("fetch('/api/checkout'")
 })
 
@@ -82,11 +83,11 @@ test('live retiming, cancellation and reduced motion do not leave late frames or
   await expect(line(page)).toContainText('UPDATE products')
   await speed(page).selectOption('presentation')
   await button(page, 'Next step').click()
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'API server → PostgreSQL · SQL')
   await speed(page).selectOption('normal')
   await expect(connection(page)).toHaveCount(1)
-  await page.clock.fastForward(800)
+  await arrival(page, 200)
   await expect(line(page)).toContainText('CREATE TABLE products')
   await button(page, 'Previous view').click()
   await page.clock.fastForward(390)
@@ -94,16 +95,16 @@ test('live retiming, cancellation and reduced motion do not leave late frames or
     page.locator('[data-node="file:api/services/inventory.py"] .mini-line').first(),
   ).toBeInViewport()
   await page.keyboard.press('[')
-  await page.clock.fastForward(1600)
+  await arrival(page, 200)
   await page.keyboard.press(']')
-  await page.clock.fastForward(750)
+  await connectionTime(page)
   await expect(connection(page)).toHaveCount(1)
   await speed(page).selectOption('instant')
   await expect(connection(page)).toHaveCount(0)
   await expect(line(page)).toContainText('CREATE TABLE products')
   await speed(page).selectOption('slow')
   await button(page, 'Previous step').click()
-  await page.clock.fastForward(1500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveCount(1)
   await button(page, 'Zoom in').click()
   await page.clock.fastForward(200)
@@ -130,13 +131,13 @@ test('both guided modes share one browser preference, preserve it across reloads
   await expect(page.locator('.path-step.active')).toContainText('checkout')
   await speed(page).selectOption('slow')
   await button(page, 'Next step').click()
-  await page.clock.fastForward(1500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Web client → Nginx · HTTP')
   await speed(page).selectOption('instant')
   await page.locator('.path-step').nth(4).click()
   await speed(page).selectOption('presentation')
   await page.keyboard.press(']')
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'PostgreSQL → API server · Path order')
   await button(page, 'Back to explorer').click()
   await expect(connection(page)).toHaveCount(0)
@@ -158,12 +159,12 @@ test('compact phone controls allow changing speed without covering the step or l
   await expect(page.locator('.compact-name')).toContainText('1 / 7')
   await speed(page).selectOption('presentation')
   await button(page, 'Next step').click()
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Web client → Nginx · HTTP')
   const controls = await page.locator('.compact-journey').boundingBox()
   const label = await connection(page).locator('text').boundingBox()
   expect(label!.y).toBeGreaterThan(controls!.y + controls!.height)
-  await page.clock.fastForward(2550)
+  await arrival(page, 200)
   await page.locator('.compact-name').click()
   await expect(page.locator('.path-step.active')).toContainText('nginx.conf')
   await expect(speed(page)).toHaveValue('presentation')
@@ -189,15 +190,15 @@ test('short hops finish early, skipped steps and branch changes never invent dir
   await page.locator('.hop.sql .hop-button').click()
   await page.clock.fastForward(2500)
   await expect(connection(page)).toHaveCount(0)
-  await page.clock.fastForward(2600)
+  await arrival(page, 200)
   await expect(line(page)).toContainText('UPDATE products')
   await page.getByLabel('Journey destination').selectOption('1')
   await page.clock.fastForward(2500)
   await expect(connection(page)).toHaveCount(0)
-  await page.clock.fastForward(2600)
+  await arrival(page, 200)
   await expect(line(page)).toContainText('INSERT INTO orders')
   await page.keyboard.press(']')
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'API server → PostgreSQL · SQL')
   await page.setViewportSize({ width: 1100, height: 710 })
   await expect(connection(page)).toHaveCount(0)
@@ -213,19 +214,19 @@ test('a rapid second step replaces the first and respecting connection visibilit
   await page.locator('.hop.request .hop-button').click()
   await speed(page).selectOption('normal')
   await page.keyboard.press(']')
-  await page.clock.fastForward(750)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', /HTTP/)
   await page.keyboard.press(']')
-  await page.clock.fastForward(750)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Nginx → API server · Proxy')
-  await page.clock.fastForward(800)
+  await arrival(page, 200)
   await expect(line(page)).toContainText('ExecStart=')
   await button(page, 'Connections').click()
   await button(page, 'None').click()
   await page.keyboard.press('[')
   await page.clock.fastForward(750)
   await expect(connection(page)).toHaveCount(0)
-  await page.clock.fastForward(800)
+  await arrival(page, 200)
   await expect(line(page)).toContainText('proxy_pass http://api')
 })
 
@@ -271,7 +272,7 @@ for (const [width, height] of [
       await speed(page).selectOption('normal')
       for (const title of ['HTTP', 'Proxy']) {
         await button(page, 'Next step').click()
-        await page.clock.fastForward(750)
+        await connectionTime(page)
         await expect(connection(page).locator('text')).toHaveText(title)
         const bar = await page.locator('.compact-journey').boundingBox()
         const nav = await page.locator('.nav-hud').boundingBox()
@@ -282,7 +283,7 @@ for (const [width, height] of [
           .locator('rect')
           .evaluateAll((rs) => rs.map((r) => r.getBoundingClientRect().y))
         expect(Math.min(...visible)).toBeGreaterThan(bar!.y + bar!.height)
-        await page.clock.fastForward(800)
+        await arrival(page, 200)
       }
       await expect(line(page)).toContainText('ExecStart=')
     },
@@ -330,7 +331,7 @@ test('Pause freezes a connection and reading time begins only after the camera a
   await button(page, 'Play journey').click()
   await page.clock.fastForward(1010)
   await expect(progress(page)).toHaveText('3 / 9')
-  await page.clock.fastForward(2500)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Web client → Nginx · HTTP')
   await button(page, 'Pause journey').click()
   const frame = await connection(page).innerHTML()
@@ -339,7 +340,7 @@ test('Pause freezes a connection and reading time begins only after the camera a
   await expect(progress(page)).toHaveText('3 / 9')
   expect(await connection(page).innerHTML()).toBe(frame)
   await button(page, 'Resume journey').click()
-  await page.clock.fastForward(820)
+  await arrival(page, 65)
   await expect(line(page)).toContainText('proxy_pass http://api')
   await page.clock.fastForward(700)
   await expect(progress(page)).toHaveText('3 / 9')
@@ -349,7 +350,7 @@ test('Pause freezes a connection and reading time begins only after the camera a
   await button(page, 'Resume journey').click()
   await page.clock.fastForward(350)
   await expect(progress(page)).toHaveText('4 / 9')
-  await page.clock.fastForward(750)
+  await connectionTime(page)
   await expect(connection(page)).toHaveAttribute('aria-label', 'Nginx → API server · Proxy')
   await button(page, 'Back to explorer').click()
   await page.clock.fastForward(8000)
@@ -471,7 +472,7 @@ test('a hidden tab pauses an in-flight zoom and live read time changes keep the 
   await button(page, 'Resume journey').click()
   await page.clock.fastForward(360)
   expect(await zoom(page)).toBeLessThan(partial)
-  await page.clock.fastForward(2360)
+  await arrival(page, 60)
   await expect(line(page)).toContainText('proxy_pass http://api')
   await page.clock.fastForward(800)
   await readTime(page).selectOption('4')

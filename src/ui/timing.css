@@ -61,12 +61,42 @@ dialog.settings {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.timing-heading span {
+.timing-totals span {
   margin-inline: 4px;
 }
-.timing-heading small {
-  color: var(--sub);
-  font-size: 11.5px;
+.timing-depth {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.timing-depth span {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+}
+.timing-depth select {
+  appearance: none;
+  cursor: pointer;
+  border: 1px solid #323d4c;
+  border-radius: 6px;
+  height: 29px;
+  background: #10151d;
+  color: var(--copy);
+  font:
+    500 12px Inter,
+    sans-serif;
+  padding: 0 26px 0 9px;
+}
+.timing-depth select:hover {
+  border-color: #51776f;
+}
+.timing-depth svg {
+  position: absolute;
+  right: 7px;
+  pointer-events: none;
+}
+.timing-totals {
+  white-space: nowrap;
 }
 .timing-preview {
   container-type: inline-size;
@@ -351,8 +381,28 @@ dialog.settings {
     flex-wrap: wrap;
     gap: 4px;
   }
-  .timing-heading small {
-    display: none;
+  .timing-heading,
+  .timing-depth {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .timing-depth select {
+    padding-left: 6px;
+    padding-right: 20px;
+    font-size: 11.5px;
+  }
+  .timing-totals span {
+    margin-inline: 1px;
+  }
+  .timing-number {
+    gap: 2px;
+    padding-inline: 2px 4px;
+  }
+  .timing-number span {
+    font-size: 10.5px;
+  }
+  .timing-note {
+    margin-top: 5px;
   }
   .timing-field input[type='range'] {
     height: 30px;
@@ -362,7 +412,7 @@ dialog.settings {
     row-gap: 6px;
   }
   .timing-number input {
-    width: 41px;
+    width: 38px;
   }
 }
 @media (max-width: 420px) {

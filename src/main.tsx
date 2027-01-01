@@ -549,6 +549,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
         )}
         <Stage
           ref={camera}
+          moving={playback.moving}
           guideOptions={{
             timing,
             motion,

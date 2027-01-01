@@ -79,7 +79,7 @@ export function usePlayback({
     setState('playing')
     if (state === 'manual' && (index < 0 || last)) go(0)
   }
-  return { state, stop, pause, toggle, setMoving, replay: last && !moving, disabled: !count }
+  return { state, stop, pause, toggle, moving, setMoving, replay: last && !moving, disabled: !count }
 }
 
 export type Playback = ReturnType<typeof usePlayback>

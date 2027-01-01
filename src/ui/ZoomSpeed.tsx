@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Gauge, ChevronDown } from 'lucide-react'
 import {
-  moveTime,
   presets,
   seconds,
   validDuration,
   type Pace,
   type JourneyTiming,
   type Preset,
+  type Travel,
 } from '../map/timing'
 import {
   currentTiming,
@@ -25,6 +25,12 @@ const names: Record<Pace, string> = {
   slow: 'Slow',
   presentation: 'Presentation',
   custom: 'Custom',
+}
+
+function describeRate(t: Travel) {
+  if (!t.zoomIn && !t.zoomOut) return t.hold || t.connection || t.pan ? 'Instant zoom' : 'No animation'
+  if (t.zoomIn === t.zoomOut) return seconds(t.zoomIn) + '/level'
+  return 'Out ' + seconds(t.zoomOut) + '/level · In ' + seconds(t.zoomIn) + '/level'
 }
 
 function usePreferences() {
@@ -72,8 +78,8 @@ function usePreferences() {
     if (value === 'straight' || value === 'curved') save({ ...prefs, motion: value })
   }
   const options = (Object.keys(presets) as Pace[]).concat(prefs.custom ? ['custom'] : []).map((id) => {
-    const ms = moveTime(id === 'custom' ? prefs.custom! : presets[id])
-    return { id, name: names[id], duration: ms ? seconds(ms) : 'No animation' }
+    const rate = describeRate(id === 'custom' ? prefs.custom! : presets[id])
+    return { id, name: names[id], rate }
   })
   return {
     prefs,
@@ -165,7 +171,7 @@ export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
   const selected = speeds.find((o) => o.id === speed)!
   const hint = reduced
     ? 'Reduced motion is on. Guided zooms are instant.'
-    : 'Zoom speed · ' + selected.name + ' · ' + selected.duration
+    : 'Zoom speed · ' + selected.name + ' · ' + selected.rate
   return (
     <Setting
       name="Zoom speed"
@@ -175,9 +181,9 @@ export function ZoomSpeedPicker({ compact = false }: { compact?: boolean }) {
       change={choose}
       compact={compact}
     >
-      {speeds.map(({ id, name, duration }) => (
+      {speeds.map(({ id, name, rate }) => (
         <option key={id} value={id}>
-          {name} · {duration}
+          {name} · {rate}
         </option>
       ))}
       <option value="settings">Customize timings…</option>
