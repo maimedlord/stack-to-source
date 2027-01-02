@@ -72,6 +72,7 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
   const [cue, setCue] = useState<ConnectionCue>()
   const [fileHold, setFileHold] = useState<string>()
   const elem = useRef<HTMLElement>(null)
+  const measure = useRef<(() => void) | undefined>(undefined)
   const [size, setSize] = useState<Size>({ w: 1, h: 1 })
   const [view, setView] = useState<Camera>(idle)
   const [dragging, setDragging] = useState(false)
@@ -208,6 +209,9 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
   }, [paused, timing, stop, paint, tick])
   const guide = useCallback(
     (id: string, line?: number, edge?: StepLink, source?: string) => {
+      // A guide can start in a layout effect just after a sidebar changed.
+      // Measure before planning so the observer won't cancel the first zoom.
+      measure.current?.()
       const size = dimensions.current
       const target = focus(scene, id, size, line)
       const plan = planMove(scene, size, current.current, target, edge, motion, source, id)
@@ -310,6 +314,7 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
       updateNav()
       mounted = true
     }
+    measure.current = update
     update()
     const resizer = new ResizeObserver(update)
     resizer.observe(el)
@@ -324,6 +329,7 @@ export function useCamera(scene: Scene, { timing, motion, paused, onMoving, onMa
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => {
+      measure.current = undefined
       resizer.disconnect()
       el.removeEventListener('wheel', wheel)
       stop()

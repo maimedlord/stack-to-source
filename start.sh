@@ -9,7 +9,7 @@ fi
 (
   cd "$project"
   if [[ ! -d node_modules/yauzl ]]; then npm ci --ignore-scripts; fi
-  if [[ ! -f dist/index.html || ! -f dist/engine/analyzer.mjs ]] || [[ -n "$(find src engine github public examples scripts docs README.md LICENSE index.html package.json package-lock.json vite.config.ts server.mjs -newer dist/index.html -print -quit)" ]]; then
+  if [[ ! -f dist/index.html || ! -f dist/engine/analyzer.mjs ]] || [[ -n "$(find src engine github ai public examples scripts docs README.md LICENSE index.html package.json package-lock.json vite.config.ts server.mjs -newer dist/index.html -print -quit)" ]]; then
     npm run build
   fi
 )

@@ -129,7 +129,7 @@ export function connections(engine, { from, to, kind, offset = 0 }) {
 
 export function view(engine, request) {
   const { store } = engine
-  const { journey, file, service, folder = 0, all = false } = request
+  const { journey, file, service, anchors, folder = 0, all = false } = request
   const offset = offsetOf(request.offset)
   const crumbs = trail(store, folder)
   let rows,
@@ -138,7 +138,18 @@ export function view(engine, request) {
     clipped = false
   const selected = new Map()
   const paths = store.sql('SELECT ' + brief + ' FROM entries WHERE path=?')
-  if (journey) {
+  if (anchors) {
+    if (
+      !Array.isArray(anchors) ||
+      !anchors.length ||
+      anchors.length > 16 ||
+      !anchors.every((x) => Number.isSafeInteger(x) && x > 0)
+    )
+      throw Error('Invalid map selection.')
+    rows = [...new Set(anchors)].map((id) => entry(store, id))
+    if (rows.some((r) => r.kind !== 'file' || !r.included || r.tag === 'protected'))
+      throw Error('An evidence file is outside the current analysis scope.')
+  } else if (journey) {
     const payload = store
       .sql('SELECT payload FROM journeys j JOIN units u ON u.id=j.unit WHERE j.id=? AND u.seen=?')
       .get(journey, engine.epoch)
@@ -181,7 +192,7 @@ export function view(engine, request) {
   if (more) rows.length = maxItems
   const previews = []
   const parents = [folder]
-  if (!journey && !file && !service) {
+  if (!journey && !file && !service && !anchors) {
     const selectedChildren = store.sql(
       'SELECT ' +
         brief +
@@ -229,7 +240,7 @@ export function view(engine, request) {
     remaining -= found.length
   }
   const ids = JSON.stringify([...selected.keys()])
-  if (journey || file || service) {
+  if (journey || file || service || anchors) {
     edges = store
       .sql(
         `SELECT src,dst,kind,line,name,srcLine,dstLine,proof,1 AS weight FROM edges

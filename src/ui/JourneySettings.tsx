@@ -59,7 +59,14 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
 
 type Props = { close: () => void }
 import { useEngine } from '../engine/context'
-export function SettingsDialog({ close }: Props) {
+import { AISettings } from '../ai/Settings'
+import { Sparkles } from 'lucide-react'
+export function SettingsDialog({
+  close,
+  project,
+  initialAI = false,
+}: Props & { project: string; initialAI?: boolean }) {
+  const [ai, setAI] = useState(initialAI)
   const engine = useEngine()
   const [appearance, setAppearance] = useState(false)
   return (
@@ -69,25 +76,38 @@ export function SettingsDialog({ close }: Props) {
           <div className="settings-overline">
             <Settings size={13} aria-hidden="true" /> Settings
           </div>
-          <h2>{appearance ? 'Appearance' : 'Journey timing'}</h2>
+          <h2>{ai ? 'AI providers' : appearance ? 'Appearance' : 'Journey timing'}</h2>
         </div>
         <button
           type="button"
           className="btn settings-section"
-          onClick={() => setAppearance(!appearance)}
+          onClick={() => {
+            if (ai) {
+              setAI(false)
+              setAppearance(false)
+            } else setAppearance(!appearance)
+          }}
         >
-          {appearance ? (
+          {appearance || ai ? (
             <Timer size={15} aria-hidden="true" />
           ) : (
             <Palette size={15} aria-hidden="true" />
           )}
-          {appearance ? 'Journey timing' : 'Appearance'}
+          {appearance || ai ? 'Journey timing' : 'Appearance'}
         </button>
         <button className="icon-btn" aria-label="Close" onClick={close}>
           <X size={19} />
         </button>
       </div>
-      {engine && (
+      {!ai && !import.meta.env.DEV && (
+        <div className="ai-settings-nav">
+          <button className="text-btn" onClick={() => setAI(true)}>
+            <Sparkles size={14} />
+            AI providers
+          </button>
+        </div>
+      )}
+      {engine && !ai && (
         <button
           className="text-btn eng-launch-settings"
           onClick={() => {
@@ -98,7 +118,13 @@ export function SettingsDialog({ close }: Props) {
           Large repository settings
         </button>
       )}
-      {appearance ? <AppearanceSettings close={close} /> : <JourneySettings close={close} />}
+      {ai ? (
+        <AISettings project={project} close={close} />
+      ) : appearance ? (
+        <AppearanceSettings close={close} />
+      ) : (
+        <JourneySettings close={close} />
+      )}
     </>
   )
 }

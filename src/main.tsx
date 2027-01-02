@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react'
 import { EngineClient } from './engine/client'
 import { Hub } from './github/Hub'
 import { EngineLaunch } from './engine/Resources'
@@ -24,6 +32,7 @@ import {
   Mouse,
   MousePointer2,
   Search,
+  Sparkles,
   TriangleAlert,
   X,
 } from 'lucide-react'
@@ -70,9 +79,14 @@ import './ui/themes.css'
 import './ui/appearance.css'
 import './engine/engine.css'
 import './github/github.css'
+import { Assistant, ActionMenu, type Menu } from './ai/Assistant'
+import { AssistantSession, useConversation, useWalkthrough } from './ai/navigation'
+import { repoKey, useAI } from './ai/preferences'
+import { gapQuestion, type Target } from './ai/evidence'
+import './ai/ai.css'
 
 type Modal =
-  | { kind: 'help' | 'open' | 'find' | 'settings' | 'engine' | 'github' }
+  | { kind: 'help' | 'open' | 'find' | 'settings' | 'engine' | 'github' | 'ai' }
   | { kind: 'source'; target: SourceTarget }
   | { kind: 'newpath'; from?: string; edit?: Pathway }
   | { kind: 'link'; from: string }
@@ -123,6 +137,7 @@ function TopBar({
   onSearch,
   onHelp,
   onSettings,
+  onAsk,
   choices,
 }: {
   model: Model
@@ -130,6 +145,7 @@ function TopBar({
   onSearch: () => void
   onHelp: () => void
   onSettings: () => void
+  onAsk: () => void
   choices: { title: string; load: () => void; active: boolean }[]
 }) {
   const [show, setShow] = useState(false)
@@ -210,6 +226,17 @@ function TopBar({
         <kbd>Ctrl K</kbd>
       </button>
       <div className="top-actions">
+        {!import.meta.env.DEV && (
+          <button
+            className="btn ask-launch"
+            aria-label="Ask AI"
+            title="Ask about this map"
+            onClick={onAsk}
+          >
+            <Sparkles size={16} />
+            <span>Ask AI</span>
+          </button>
+        )}
         <button className="btn primary" aria-label="Open repository" onClick={onOpen}>
           <FolderOpen size={16} />
           <span>Open repository</span>
@@ -217,7 +244,7 @@ function TopBar({
         <button
           className="icon-btn settings-launch"
           aria-label="Settings"
-          title="Settings · Journey timing and appearance"
+          title="Settings · Journey timing, appearance and AI providers"
           onClick={onSettings}
         >
           <Settings size={18} />
@@ -268,6 +295,21 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   const overlay = useMemo(() => (panel.kind === 'journey' ? journeyMap(panel) : undefined), [panel])
   const [selected, setSelected] = useState<string>()
   const client = engine?.client
+  const projectId = useMemo(() => {
+    if (client) return client.aiProject
+    if (req.repositoryId) return repoKey('indexed:' + req.repositoryId)
+    if (req.sample) return repoKey('sample:orbit')
+    // The regular browser picker doesn't expose a persistent folder identity.
+    // Use its relative file list to separate similar checkouts with the same title.
+    const names = req.inputs
+      .map((f) => f.path)
+      .filter((path) => !path.startsWith('attached/'))
+      .sort()
+    return repoKey('map:' + keyFor(base) + '\0' + names.join('\0'))
+  }, [base, client, req])
+  const ai = useAI(projectId)
+  const conversation = useConversation()
+  const [menu, contextMenu] = useState<Menu>()
   const focused = engine?.view.file ? engine.page.rows[0]?.path : undefined
   const initialLine = engine?.view.line
   useEffect(() => {
@@ -312,6 +354,73 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
       if (small()) setCollapsed(true)
     },
   })
+  const [aiMove, moveToEvidence] = useState<{
+    id: string
+    line?: number
+    edge?: StepLink
+    from?: string
+  }>()
+  // The player may collapse the rail or switch to a compact panel. Plan
+  // after that layout is committed, including when using instant movement.
+  useLayoutEffect(() => {
+    if (aiMove) camera.current?.guide(aiMove.id, aiMove.line, aiMove.edge, aiMove.from)
+  }, [aiMove])
+  const walk = useWalkthrough({
+    model,
+    blocked: !!modal || busy || !!engine?.hasOverlay || ai.policy === 'off',
+    readMs,
+    report: error,
+    prepare() {
+      playback.stop()
+      setPanel({ kind: 'explore' })
+      setCollapsed(true)
+      setFull(false)
+    },
+    focus(id, n, edge) {
+      setSelected(id)
+      setLine(n ? { id, n } : undefined)
+      moveToEvidence({ id, line: n, edge, from: selected })
+    },
+  })
+  const guide = walk.active ? walk.playback : playback
+  const trackMotion = useCallback(
+    (moving: boolean) => {
+      playback.setMoving(moving)
+      walk.playback.setMoving(moving)
+    },
+    [playback.setMoving, walk.playback.setMoving],
+  )
+  // A change to the camera's manual handler reinstalls its resize observer.
+  // Keep that callback stable as control passes between the two players.
+  const manual = useCallback(() => {
+    playback.stop()
+    walk.stop()
+  }, [playback.stop, walk.stop])
+  function askAI(target?: Target, question = '') {
+    playback.pause()
+    walk.stop()
+    setFull(false)
+    if (window.innerWidth < 1140) setCollapsed(true)
+    conversation.open({
+      target:
+        target ??
+        (panel.kind === 'journey'
+          ? { journey: panel.journey, branch: panel.branch, step: panel.index }
+          : panel.kind === 'wire'
+            ? { link: panel.pack.links[0] }
+            : panel.kind === 'path'
+              ? { path: panel.path.steps }
+              : selected
+                ? { node: selected, line: line?.id === selected ? line.n : undefined }
+                : {}),
+      question,
+    })
+    contextMenu(undefined)
+  }
+  function closeAssistant() {
+    walk.stop()
+    conversation.open(undefined)
+  }
   function expandExplorer() {
     // On phones the explorer covers the map. Keep it open while the user
     // checks evidence or changes settings, until they choose to resume.
@@ -330,6 +439,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     }
   }
   function clear() {
+    walk.stop()
     setPanel({ kind: 'explore' })
     setSelected(undefined)
     setLine(undefined)
@@ -348,6 +458,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     setFull(false)
   }
   function go(id: string, n?: number) {
+    walk.stop()
     const entry = model.index?.get(id)
     if (entry?.kind === 'dir' && engine) {
       engine.navigate({ folder: entry.id, all: !entry.included || engine.view.all })
@@ -387,6 +498,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     if (small()) setCollapsed(true)
   }
   const jump: Jump = (journey, index, branch) => {
+    walk.stop()
     playback.stop()
     followJourney(journey, index, branch)
   }
@@ -414,6 +526,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     }
   }
   function showPath(path: Pathway, index = -1) {
+    walk.stop()
     playback.stop()
     followPath(path, index)
   }
@@ -445,6 +558,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (busy || modal || engine?.hasOverlay || e.defaultPrevented) return
+      if ((e.target as Element)?.closest?.('.ai-drawer,.ai-menu') && e.key !== 'Escape') return
       const target = e.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       if (target instanceof HTMLSelectElement && e.key !== '[' && e.key !== ']') return
@@ -469,7 +583,9 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           openFinder()
           break
         case 'Escape':
-          if (full) setFull(false)
+          if (menu) contextMenu(undefined)
+          else if (conversation.request) closeAssistant()
+          else if (full) setFull(false)
           else if (panel.kind !== 'explore' || selected) clear()
           else if (small()) setCollapsed(true)
           break
@@ -546,7 +662,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
       ? 'GitHub repositories'
       : modal?.kind === 'engine'
         ? 'Large repository engine'
-        : modal?.kind === 'settings'
+        : modal?.kind === 'settings' || modal?.kind === 'ai'
           ? 'Settings'
           : modal?.kind === 'help'
             ? 'Help and shortcuts'
@@ -571,6 +687,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           onSearch={openFinder}
           onHelp={openHelp}
           onSettings={openSettings}
+          onAsk={() => askAI()}
         />
       )}
       {!full && <EngineBar />}
@@ -581,6 +698,11 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
             <Rail
               playback={playback}
               filters={journeyFilters}
+              investigate={
+                !import.meta.env.DEV && ai.policy !== 'off'
+                  ? () => askAI(undefined, gapQuestion)
+                  : undefined
+              }
               location={location}
               model={model}
               collapse={() => setCollapsed(true)}
@@ -616,18 +738,37 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
         )}
         <Stage
           ref={camera}
-          moving={playback.moving}
+          moving={guide.moving}
+          ask={
+            import.meta.env.DEV || ai.policy === 'off'
+              ? undefined
+              : (x, y, node, n, link) => {
+                  playback.pause()
+                  walk.playback.pause()
+                  contextMenu({ x, y, target: { node, line: n, link } })
+                }
+          }
           guideOptions={{
             timing,
             motion,
-            paused: playback.state === 'paused' || settingsOpen || !!engine?.hasOverlay,
-            onMoving: playback.setMoving,
-            onManual: playback.stop,
+            paused: guide.state === 'paused' || !!modal || !!engine?.hasOverlay,
+            onMoving: trackMotion,
+            onManual: manual,
           }}
           location={setLocation}
           scene={scene}
           selected={selected}
-          activePath={panel.kind === 'path' ? panel.path : overlay?.path}
+          activePath={
+            walk.active
+              ? {
+                  id: 'ai',
+                  name: 'AI walkthrough',
+                  steps: walk.steps.map((s) => s.anchor.node).filter((id) => model.items.has(id)),
+                }
+              : panel.kind === 'path'
+                ? panel.path
+                : overlay?.path
+          }
           links={overlay?.links ?? links}
           openWire={(pack) => {
             if (panel.kind === 'journey' && pack.links[0].journeyStep !== undefined) {
@@ -647,9 +788,39 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           collapsed={isHidden}
           expand={expandExplorer}
           full={full}
-          toggleFull={() => setFull(!full)}
+          toggleFull={() => {
+            closeAssistant()
+            setFull(!full)
+          }}
         />
-        {isHidden && (panel.kind === 'journey' || panel.kind === 'path') && (
+        {menu && (
+          <ActionMenu
+            menu={menu}
+            model={model}
+            extra={ai.provider?.actions ?? []}
+            choose={(q) => askAI(menu.target, q)}
+            close={() => contextMenu(undefined)}
+          />
+        )}
+        {conversation.request && !full && (
+          <Assistant
+            project={projectId}
+            model={model}
+            walk={walk}
+            settings={() => setModal({ kind: 'ai' })}
+            close={closeAssistant}
+            read={(id, n) => {
+              if (model.items.has(id)) read(id, n)
+              else {
+                const step = walk.steps.find(
+                  (s) => s.anchor.file && fileID(s.anchor.file) === id && s.anchor.line === n,
+                )
+                if (step) walk.reveal(step.anchor, true)
+              }
+            }}
+          />
+        )}
+        {isHidden && !conversation.request && (panel.kind === 'journey' || panel.kind === 'path') && (
           <CompactJourney
             playback={playback}
             view={panel}
@@ -663,9 +834,16 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
       </div>
       {!full && (
         <footer className="status">
-          <div className="health" title="No source files are sent to a remote service">
+          <div
+            className="health"
+            title={
+              ai.policy === 'review'
+                ? 'Remote AI requests require your review'
+                : 'Local analysis · No public AI provider requests'
+            }
+          >
             <i />
-            Local only
+            {ai.policy === 'review' ? 'AI · Review required' : 'Local only'}
           </div>
           <i className="v-rule" />
           <div className="stats">
@@ -720,7 +898,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           label={modalLabel}
           close={close}
           wide={modal.kind === 'source'}
-          extra={modal.kind}
+          extra={modal.kind === 'ai' ? 'settings ai' : modal.kind}
         >
           {modal.kind === 'github' && <Hub open={open} close={close} />}
           {modal.kind === 'engine' && <EngineLaunch open={open} close={close} />}
@@ -793,7 +971,9 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
               }
             />
           )}
-          {modal.kind === 'settings' && <SettingsDialog close={close} />}
+          {(modal.kind === 'settings' || modal.kind === 'ai') && (
+            <SettingsDialog close={close} project={projectId} initialAI={modal.kind === 'ai'} />
+          )}
           {modal.kind === 'help' && <Help close={close} model={model} />}
           {modal.kind === 'newpath' && (
             <CreatePath
@@ -1075,29 +1255,32 @@ function App() {
         ref={config}
         onChange={(e) => processFiles(e, true)}
       />
-      {project &&
-        (project.engine ? (
-          <Session
-            key={project.key}
-            client={project.engine}
-            report={setMessage}
-            restart={(options, forget) =>
-              load({ ...project.engine!.config, options, restart: true }, undefined, forget)
-            }
-            leave={() => void load(demo)}
-          >
-            {(scene) =>
-              workspace({
-                ...project,
-                model: scene.model,
-                key: scene.key,
-                resumeJourney: scene.page.journey?.id,
-              })
-            }
-          </Session>
-        ) : (
-          workspace(project)
-        ))}
+      {project && (
+        <AssistantSession key={project.key}>
+          {project.engine ? (
+            <Session
+              key={project.key}
+              client={project.engine}
+              report={setMessage}
+              restart={(options, forget) =>
+                load({ ...project.engine!.config, options, restart: true }, undefined, forget)
+              }
+              leave={() => void load(demo)}
+            >
+              {(scene) =>
+                workspace({
+                  ...project,
+                  model: scene.model,
+                  key: scene.key,
+                  resumeJourney: scene.page.journey?.id,
+                })
+              }
+            </Session>
+          ) : (
+            workspace(project)
+          )}
+        </AssistantSession>
+      )}
       {progress && (
         <div className="loading" role="status">
           <img src="/stack-to-source.svg" alt="Stack to Source" />

@@ -51,6 +51,7 @@ export type Side =
   | { kind: 'path'; path: Pathway; index: number }
   | { kind: 'wire'; pack: WirePack }
 type Props = {
+  investigate?: () => void
   playback: Playback
   filters: ReturnType<typeof useJourneyFilters>
   jump: Jump
@@ -585,6 +586,7 @@ export function Rail(props: Props) {
             jump={props.jump}
             read={props.read}
             attach={props.attach}
+            investigate={props.investigate}
           />
         )}
         {explore && (

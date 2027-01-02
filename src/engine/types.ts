@@ -112,6 +112,7 @@ export type JourneyRow = {
 export type Service = { id: string; name: string; total: number; role: Role; port?: string }
 export type Architecture = Page<Service> & { technologies: { name: string; n: number }[] }
 export type ViewOptions = {
+  anchors?: number[]
   folder?: number
   all?: boolean
   offset?: number

@@ -14,7 +14,7 @@ Follow **Place order** from Next.js through FastAPI to PostgreSQL. Try adaptive 
 
 [<img src="docs/parcel-harbor.jpg" alt="Watch Stack to Source trace a checkout in Parcel Harbor on YouTube" width="640">](https://youtu.be/2LROQz5KriY)
 
-[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Open from GitHub](#open-from-github) · [Large repository engine](#large-repository-engine) · [Contributing](#contributing) · [License](#license)
+[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Open from GitHub](#open-from-github) · [AI providers](#ai-providers) · [Large repository engine](#large-repository-engine) · [Contributing](#contributing) · [License](#license)
 
 <!-- /github-only -->
 
@@ -129,7 +129,7 @@ Static analysis can miss runtime URLs, conditional middleware, indirect callback
 
 ### Choose files in the browser
 
-Select **Open repository → Choose a folder** and choose a project or subtree. You can also drag a single project folder from your file manager onto **Choose a folder**. The viewer reads files locally in your tab. It does not upload them or execute their contents.
+Select **Open repository → Choose a folder** and choose a project or subtree. You can also drag a single project folder from your file manager onto **Choose a folder**. Opening a folder reads files locally in your tab without uploading them or executing their contents. Optional [AI requests](#ai-providers) require a separate review.
 
 **Regular imports of large folders.** On browsers that support direct folder access, the picker asks for read access and skips directories such as `node_modules`, `.git`, `.next` and `venv` before listing their contents. Dropping a folder also skips these directories early. The viewer shows progress as it scans, reads and maps the project. Select **Cancel** or press **Escape** during import to keep your previous map.
 
@@ -177,7 +177,49 @@ The server reads each [source archive](https://docs.github.com/en/repositories/w
 
 Saved downloads have a local catalog entry and an optional separate index. **End session** before deleting an active download. **Delete download** asks for confirmation and removes that ZIP and its index. If the ZIP has changed, the viewer refuses to delete it. Use **Keep the ZIP and remove only the listing and index** to leave the file in place. Deleting a snapshot has no effect on GitHub.
 
-**Privacy** — Public repositories only. Searches, revision lookups, archive downloads and update checks contact GitHub without signing in. Keep private information out of search terms and URLs. Local folders, downloaded code and analysis results stay on your computer. If you reach [GitHub’s public request limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), you can still reopen saved downloads.
+**Privacy** — Public repositories only. Searches, revision lookups, archive downloads and update checks contact GitHub without signing in. Keep private information out of search terms and URLs. Indexing and static analysis run locally. A separate [AI request](#ai-providers) can send the evidence you approve to your selected provider. If you reach [GitHub’s public request limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), you can still reopen saved downloads.
+
+## AI providers
+
+**AI starts off.** Mapping, indexing and request journeys work without an AI account. The built local viewer can send a question and selected evidence to a model you choose. You pay any provider charges directly.
+
+### Connect a model
+
+1. Open **Settings → AI providers** and select **Enable AI**. The initial access setting for each repository is **Local only**. Use **AI off** to block AI for the current repository or uncheck **Enable AI** to turn it off for all projects in this browser.
+2. Select a provider and a connection method. **Test connection** and **Discover models** query provider metadata without sending project contents. Both can use your key. Choose a chat model or enter its exact ID.
+3. Select **Save and use**, then **Done**. Use **Add provider** for another model. Switch saved profiles from the dropdown in **Ask AI**.
+
+| Provider | Where to connect |
+| --- | --- |
+| Ollama | Install a chat model yourself. **Find Ollama** checks `127.0.0.1` on ports 11434 and 11435 from this browser. You can also type the address. The viewer rechecks installed models before sending, excludes recognized cloud models and never requests a model download. |
+| LM Studio | Start the local server and enter its base address, for example `http://127.0.0.1:1234`. |
+| OpenAI, Claude or Gemini | Choose **Allow remote after review** for this repository first. Enter your own API key in the local settings dialog. Select a model that supports the relevant API and output limit. |
+| OpenAI-compatible | Enter an API base URL such as `http://127.0.0.1:8080/v1`. The server should support Chat Completions. You can enter a model ID if it does not list models. |
+
+**This browser · loopback** works without a key when the model runs on the browser's computer, including Windows with the viewer in WSL. The model server must allow the viewer's browser origin. **Viewer server · Node / WSL** connects from the local viewer process. Use it for a model in the same WSL distribution, for a trusted server on your network or for an authenticated API. Keys require a loopback connection through the viewer or HTTPS. A server can load a model into memory on the first question.
+
+**Local only** permits loopback and explicitly entered private IPv4 endpoints. It blocks public AI endpoints and has no cloud fallback. A network model receives the approved data on another computer. Plain HTTP on a network is unencrypted. Only use servers you trust to process requests locally. The viewer cannot determine whether a third-party proxy or model server forwards data. Use loopback and an offline model for work that must stay on one machine. The separate GitHub browser still contacts GitHub when you use it.
+
+### Ask the map
+
+1. In Orbit Store, open **POST /api/checkout** and choose **Ask AI → Create a guided walkthrough**. You can also right-click a service, connection, file or visible line. Ask a question, explain a dependency, assess the impact of a change or draft documentation.
+2. Choose **Review request**. Check the endpoint, question, references and **Exact request body**. Uncheck references you want to omit. You control whether to include short source excerpts, analyzer gaps and the preceding question and answer. The model gets a selection of up to 16 references. It cannot search for more files on its own.
+3. Select **Send** when ready. The walkthrough prompt selects **Start tour when the answer arrives** by default. Use **Play tour**, pause, step, or open a citation in the source reader. The map follows your journey timing settings. A dashed **Path order** line indicates reading order. **End tour** returns to the answer and follow-ups.
+4. For a partial journey, select **Investigate gaps with AI**. **Verified** lists static source locations. **AI inferred** labels the model's explanation. **Unresolved** retains analyzer gaps and additional questions. A citation can move the camera only to a reviewed location. Check the cited lines yourself. AI never changes the analyzer's results, journey counts or repository files.
+
+### Privacy, keys and spending
+
+- Opening a project never sends a model request. The viewer skips recognized sensitive paths and redacts common credentials from prompts and excerpts. Detection is incomplete. Inspect all fields, including identifiers and previous answers, before approving a request. The provider's data policies apply to what it receives.
+- Repository access is a local preference. A regular browser import uses the project name and a fingerprint of its relative paths. Copies with the same layout can share a setting and file list changes can reset it. A private folder selected in the large engine uses the current folder handle. A saved index, a viewer launched with `--repo`, or a GitHub download uses its repository identity. Review the destination every time.
+- Provider settings, access preferences and optional encrypted keys use browser storage for this viewer address. Unlocked keys live in the local viewer's memory for up to eight idle hours. **Save an encrypted key on this computer** requires a passphrase of at least 12 characters. Keep the passphrase separately. Reloading requires unlocking again. Use **Lock key** to end access or **Forget key** to remove the saved copy.
+- The conversation is held in memory for the open project. **Clear AI conversation** clears it. Switching projects or reloading also clears it. A provider may keep its own records. Model replies are text and references only. They cannot execute commands, write files or install plugins.
+- Under **Usage and spending limits**, set maximum output tokens and, optionally, enter input and output prices in USD per million tokens and a monthly limit. The viewer reserves estimated usage before each request and reconciles it with reported counts. Missing usage details and interrupted requests can leave conservative estimates. A limit requires both prices and no unpriced usage earlier in that profile's UTC month.
+- Usage totals are stored per profile and month in `~/.cache/stack-to-source/ai-usage.sqlite` on the viewer machine. No prompts, responses or keys go into that database. Limits apply only to that profile in this viewer. Provider billing, reasoning tokens, model pricing, caching and other applications can affect actual charges. Use provider-side controls too.
+- **Provider plugin and actions** imports and exports version 1 JSON presets with an adapter, endpoint, model and up to six prompts. Check addresses and instructions before connecting. Exports omit keys, conversations, rates and project preferences. Custom names, URLs and prompts can still be private.
+
+<!-- github-only -->
+See the [provider development guide](docs/ai-providers.md) and [example local review plugin](docs/architecture-review.ai.json).
+<!-- /github-only -->
 
 ## Large repository engine
 
@@ -211,6 +253,10 @@ Common sensitive paths such as `.env` files, key files, secret names and `.git` 
 **Finding files** shows the folders being scanned, file and folder counts, the discovery rate and time spent working. The number of files is unknown during this walk. The animation follows the device's reduced-motion preference. You can pause or cancel. The engine reads metadata during discovery and uses that same inventory for analysis.
 
 **Repository assessment** opens before source analysis by default. Check the file counts, size in scope, largest supported file and available resources. The browser skips size checks for excluded files, so **Known size** covers only the files measured. The table reports memory and CPU capacity visible to the engine and free space for the index and temporary files. In WSL these are the Linux environment's figures. Windows can have different limits.
+
+If a selected local model shares this computer's memory, **Local AI** shows the extra memory allowed for the model. Automatic sizing uses its reported file size plus 20% and 512 MiB of overhead. Recent Ollama load statistics show RAM and GPU memory separately. The viewer avoids counting loaded memory twice for one minute after discovery, then uses the loading estimate again. Context length and GPU offload affect actual use. Estimates reduce the room used for index recommendations. Unknown memory or insufficient headroom brings back the approval screen.
+
+Refresh model data with **Discover models** and **Save and use**. Under **AI providers**, set **Additional memory (MiB)** to override the estimate or clear **This model shares the viewer computer’s memory** for a different machine. Changes apply on the next index assessment. Existing indexing sessions keep their budgets.
 
 - **Lightweight** leaves more capacity for other applications. **Balanced** is the usual recommendation. **Performance** can use a larger memory budget and more workers when the machine has room.
 - Choose **Start with recommended settings** to accept the plan. Select another preset or expand **Advanced settings** for a custom memory budget and worker count. The disk estimate includes room for temporary work and takes previous index size and reuse into account. Actual requirements vary with the code.
@@ -281,7 +327,7 @@ The directory tree supplies the hierarchy. In regular mode, a browser worker par
 
 ## Development
 
-After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for GitHub browsing and downloads, the optional engine, `--repo`, `--config`, the local guide and third-party notices.
+After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for AI providers, GitHub browsing and downloads, the optional engine, `--repo`, `--config`, the local guide and third-party notices.
 
 ```sh
 npm test
@@ -290,12 +336,13 @@ npx playwright install chromium
 npm run verify
 ```
 
-`npm run verify` runs the analysis and layout tests, type checks, production build, engine tests and Chromium browser tests. After building, `npm run test:engine` runs just the engine tests. For a synthetic scale test, run `npm run benchmark:engine -- 1000000 complete`. It generates small, repeated TypeScript inputs in memory with 1% application files and 99% installed packages. It checks inventory, analysis, refresh and paging. Real projects can take much longer. The browser tests use ports 47173–47176. GitHub tests use local fixtures and temporary libraries. On a fresh Linux installation, Chromium may require additional system libraries.
+`npm run verify` runs the analysis and layout tests, type checks, production build, engine tests and Chromium browser tests. After building, `npm run test:engine` runs the engine and server-side integration tests. For a synthetic scale test, run `npm run benchmark:engine -- 1000000 complete`. It generates small, repeated TypeScript inputs in memory with 1% application files and 99% installed packages. It checks inventory, analysis, refresh and paging. Real projects can take much longer. The browser tests use loopback ports 47173–47178. AI and GitHub tests use local fixtures and temporary storage. They require no provider accounts or keys. On a fresh Linux installation, Chromium may require additional system libraries.
 
 | Area | Source |
 | --- | --- |
 | File selection and worker coordination | `src/workspace.ts` |
 | GitHub search, previews, download management and source links | `github/` and `src/github/` |
+| AI settings, adapters, evidence, map guidance and metering | `src/ai/`, `ai/` and `public/ai-loopback.js` |
 | Optional local index, streaming and analysis workers | `engine/` and `scripts/engine.mjs` |
 | Large repository controls, page cache and map views | `src/engine/` |
 | Language parsing, service detection and links | `src/analysis/` |

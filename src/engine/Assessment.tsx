@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { type EngineClient, describeError } from './client'
 import { engineOptions, parseLimit, scopes } from './options'
-import { type Budget, type Preset, concerns } from './planning'
+import { type Budget, type Preset, concerns, headroom } from './planning'
 import { size } from './Reader'
 import { BudgetFields, Preferences } from './Resources'
 import type { Status } from './types'
@@ -167,6 +167,32 @@ export function Assessment({
           {host.environment === 'WSL' && 'These limits are for WSL. Windows capacity may differ. '}
           Disk includes temporary space. Allow extra RAM for the browser and runtime.
         </small>
+        {plan.ai && (
+          <div className="ai-capacity">
+            <strong>
+              Local AI ·{' '}
+              {plan.ai.unknown
+                ? 'Memory unknown'
+                : plan.ai.additional
+                  ? mib(plan.ai.additional) + ' additional reserve'
+                  : 'Model already loaded'}
+            </strong>
+            <span>
+              {plan.ai.resident !== null
+                ? 'Reported RAM ' + mib(plan.ai.resident) + ' · GPU ' + mib(plan.ai.gpu) + ' · '
+                : ''}
+              {mib(headroom(host, plan.ai))} available for indexing and other apps
+            </span>
+            <small>
+              {plan.ai.manual
+                ? 'Manual reserve. '
+                : plan.ai.additional
+                  ? 'Estimated from model size. '
+                  : ''}
+              Actual use varies with context and GPU offload. Capacity is measured on the viewer server.
+            </small>
+          </div>
+        )}
         {blocked ? (
           <p role="alert" className="eng-caution">
             {monitor.reason}. Waiting for capacity to recover.

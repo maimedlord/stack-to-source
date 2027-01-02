@@ -19,6 +19,7 @@ import {
   ArrowRight,
   ChevronRight,
   CircleAlert,
+  Sparkles,
   CodeXml,
   Database,
   Globe,
@@ -81,7 +82,7 @@ function hopStyle(hop: Hop, model: Model) {
   } as CSSProperties
 }
 
-function hopLabel(a: Hop, b: Hop) {
+export function hopLabel(a: Pick<Hop, 'kind'>, b: Pick<Hop, 'kind'>) {
   return a.kind === 'service'
     ? 'Start'
     : a.kind === 'proxy'
@@ -469,7 +470,8 @@ export function JourneyPanel({
   jump,
   read,
   attach,
-}: ViewProps & { model: Model; attach: () => void }) {
+  investigate,
+}: ViewProps & { model: Model; attach: () => void; investigate?: () => void }) {
   const { journey: j, index, branch } = view
   const current = j.branches[branch]
   const { hops, gaps } = current
@@ -577,6 +579,11 @@ export function JourneyPanel({
           jump={next}
           attach={attach}
         />
+        {investigate && current.status === 'partial' && (
+          <button className="btn ai-investigate" onClick={investigate}>
+            <Sparkles size={14} /> Investigate gaps with AI
+          </button>
+        )}
         {gaps.length > 0 ? (
           <details className="journey-gaps" key={'gaps:' + j.id + ':' + branch} open={index < 0}>
             <summary>

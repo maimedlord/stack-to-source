@@ -3,7 +3,7 @@ import { localIO, remoteIO } from './io.mjs'
 import { Engine } from './engine.mjs'
 import { indexPath, deleteIndex } from './store.mjs'
 
-const { root, title, options, identity, approval, custom, archive } = workerData
+const { root, title, options, identity, approval, custom, archive, ai } = workerData
 let counter = 0
 const waiting = new Map()
 function request(op, args) {
@@ -58,6 +58,7 @@ parentPort.on('message', async (msg) => {
         file,
         approval,
         custom,
+        ai,
         io: archiveReader ?? (root ? localIO(root) : remoteIO(request, true)),
       })
       value = engine.start()

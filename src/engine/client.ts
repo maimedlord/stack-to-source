@@ -4,6 +4,8 @@ import type { Budget } from './planning'
 import { getApproval, getBudget, hasBudgets, setApproval, setBudget, type Approval } from './preferences'
 import type { EngineRequest, Entry, Position, SourcePage, Status } from './types'
 
+import { repoKey, aiAllowance } from '../ai/preferences'
+const pickedProjects = new WeakMap<object, string>()
 export class SessionEnded extends Error {}
 
 async function post<T>(action: string, args: unknown, key?: string, signal?: AbortSignal): Promise<T> {
@@ -52,6 +54,15 @@ export class EngineClient {
   constructor(config: EngineRequest) {
     this.config = config
   }
+  get aiProject() {
+    const { handle, repositoryId } = this.config
+    if (handle) {
+      if (this.identity) return repoKey('saved:' + this.identity)
+      if (!pickedProjects.has(handle)) pickedProjects.set(handle, crypto.randomUUID())
+      return repoKey('picked:' + pickedProjects.get(handle))
+    }
+    return repoKey('indexed:' + (repositoryId ?? this.config.title))
+  }
   get closed() {
     return this.controller.signal.aborted
   }
@@ -74,6 +85,7 @@ export class EngineClient {
     const { key, status } = await post<{ key: string; status: Status }>('open', {
       mode: this.config.snapshot ? 'github' : handle ? 'picker' : 'local',
       ticket: this.config.snapshot?.ticket,
+      ai: aiAllowance(this.aiProject),
       title,
       options: this.config.custom || this.config.restart ? options : { ...options, ...saved },
       custom: this.custom,

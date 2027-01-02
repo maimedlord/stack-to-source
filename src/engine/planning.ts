@@ -23,7 +23,31 @@ export type Survey = {
   path: string
   branches: string[]
 }
+export type AIReserve = {
+  additional: number
+  resident: number | null
+  gpu: number | null
+  unknown: boolean
+  manual: boolean
+}
+export function checkedReserve(raw?: AIReserve): AIReserve | undefined {
+  if (!raw) return
+  const valid = (v: number | null) => v === null || (Number.isInteger(v) && v >= 0 && v <= 1048576)
+  if (!valid(raw.additional) || raw.additional === null || !valid(raw.resident) || !valid(raw.gpu))
+    throw Error('Invalid model memory estimate.')
+  return {
+    additional: raw.additional,
+    resident: raw.resident,
+    gpu: raw.gpu,
+    unknown: raw.unknown === true,
+    manual: raw.manual === true,
+  }
+}
+export function headroom(host: Capacity, ai?: AIReserve) {
+  return host.available === null ? null : Math.max(0, host.available - (ai?.additional ?? 0))
+}
 export type Assessment = {
+  ai?: AIReserve
   presets: Record<Preset, Budget>
   extraDisk: number
   indexSize: number
@@ -52,8 +76,10 @@ export function assess(
   inventoryMiB: number,
   previousSize: number | null,
   reused = 0,
+  reserve?: AIReserve,
 ): Assessment {
-  const available = host.available ?? 768
+  const ai = checkedReserve(reserve)
+  const available = headroom(host, ai) ?? 768
   const tiers = [256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192]
   const largest = Math.min(4096, Math.ceil(survey.largestSource / 1024))
   // A very wide tree of tiny files benefits from parallelism, but file
@@ -79,6 +105,7 @@ export function assess(
   const indexSize = Math.ceil(Math.max(inventoryMiB + forecast * freshShare, previousSize ?? 0))
   const extraDisk = Math.ceil(Math.max(0, indexSize - inventoryMiB) + Math.max(16, indexSize * 0.3))
   return {
+    ...(ai ? { ai } : {}),
     presets,
     extraDisk,
     indexSize,
@@ -89,9 +116,18 @@ export function assess(
 
 export function concerns(host: Capacity, plan: Assessment, budget: Budget): string[] {
   const warnings = []
-  if (host.available === null) warnings.push('Available memory could not be measured.')
-  else if (budget.memory + 192 > host.available || budget.memory > host.available * 0.8)
-    warnings.push('This budget leaves little memory for other applications.')
+  const available = headroom(host, plan.ai)
+  if (plan.ai?.unknown)
+    warnings.push(
+      'Local model memory is unknown. Discover models or set a reserve before using automatic approval.',
+    )
+  if (available === null) warnings.push('Available memory could not be measured.')
+  else if (budget.memory + 192 > available || budget.memory > available * 0.8)
+    warnings.push(
+      plan.ai?.additional
+        ? 'Indexing and the local AI reserve leave little memory. Choose a smaller plan or keep the model unloaded.'
+        : 'This budget leaves little memory for other applications.',
+    )
   if (budget.workers > host.threads) warnings.push('There are fewer CPU threads than selected workers.')
   if (host.disk === null) warnings.push('Free space for the index could not be measured.')
   else if (plan.extraDisk + 64 > host.disk)

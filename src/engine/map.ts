@@ -48,7 +48,7 @@ export function projectMap(title: string, page: MapData, options: ViewOptions): 
     parent.children.push(item.id)
     return item
   }
-  const grouped = !!(page.journey || options.file || options.service)
+  const grouped = !!(page.journey || options.file || options.service || options.anchors)
   for (const entry of [...page.rows, ...(page.previews || [])]) {
     let parent = entries.get(entry.parent) ?? root
     const member = entry.member
