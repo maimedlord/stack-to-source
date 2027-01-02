@@ -1,3 +1,4 @@
+import { EvidenceLink } from '../github/Links'
 import type { SourcePage } from '../engine/types'
 import { type ReactNode, Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy, Crosshair, Search, X } from 'lucide-react'
@@ -298,6 +299,7 @@ export function SourceViewer({
       </div>
       <footer>
         {page?.first === 0 ? 'Page line' : 'Line'} {line + offset}
+        <EvidenceLink path={file.file} line={page?.first === 0 ? undefined : line + offset} />
         <span className="grow" />
         Read only
       </footer>

@@ -2,10 +2,10 @@ import { copyFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 await copyFile('LICENSE', 'dist/license.txt')
 const pkg = JSON.parse(await readFile('package.json', 'utf8'))
-const names = [...new Set([...Object.keys(pkg.dependencies), 'scheduler', '@lezer/lr'])].sort()
+const names = [...new Set([...Object.keys(pkg.dependencies), 'scheduler', '@lezer/lr', 'pend'])].sort()
 const notices = [
   'Stack to Source third-party notices',
-  'Software and fonts bundled in the local viewer.',
+  'Software and fonts used by the local viewer and server.',
 ]
 for (const name of names) {
   const dir = join('node_modules', name)

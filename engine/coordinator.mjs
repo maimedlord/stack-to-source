@@ -3,7 +3,7 @@ import { localIO, remoteIO } from './io.mjs'
 import { Engine } from './engine.mjs'
 import { indexPath, deleteIndex } from './store.mjs'
 
-const { root, title, options, identity, approval, custom } = workerData
+const { root, title, options, identity, approval, custom, archive } = workerData
 let counter = 0
 const waiting = new Map()
 function request(op, args) {
@@ -23,6 +23,7 @@ function request(op, args) {
 }
 let engine,
   file,
+  archiveReader,
   closing = false
 parentPort.on('message', async (msg) => {
   if (msg.stop) {
@@ -30,6 +31,7 @@ parentPort.on('message', async (msg) => {
     for (const settle of waiting.values()) settle({ error: true })
     waiting.clear()
     await engine?.close()
+    archiveReader?.close()
     if (msg.forget && file) deleteIndex(file)
     parentPort.close()
     return
@@ -45,13 +47,18 @@ parentPort.on('message', async (msg) => {
     let value
     if (action === 'start' && !engine) {
       file = options.persist ? indexPath(root, identity) : undefined
+      if (archive) {
+        const { archiveIO } = await import('../github/archive.mjs')
+        if (closing) return
+        archiveReader = archiveIO(archive)
+      }
       engine = new Engine({
         title,
         options,
         file,
         approval,
         custom,
-        io: root ? localIO(root) : remoteIO(request, true),
+        io: archiveReader ?? (root ? localIO(root) : remoteIO(request, true)),
       })
       value = engine.start()
     } else value = await engine.request(action, args)

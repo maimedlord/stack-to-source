@@ -24,6 +24,7 @@ import { scopes, type EngineOptions } from './options'
 import { size } from './Reader'
 import { Resources } from './Resources'
 import type { Architecture, EngineTab, Entry, Inventory, JourneyRow, Page } from './types'
+import { EvidenceLink } from '../github/Links'
 import { phase, stepProgress, PressureNote } from './Scan'
 
 const num = (n: number) => n.toLocaleString()
@@ -133,7 +134,7 @@ export function EngineBar() {
   )
 }
 function Progress({ cancel }: { cancel: () => void }) {
-  const { status, open, action } = useEngine()!
+  const { status, open, action, client } = useEngine()!
   const { count: c, options: o } = status
   const step = stepProgress(status)
   const details: [string, number, EngineTab][] = [
@@ -236,7 +237,11 @@ function Progress({ cancel }: { cancel: () => void }) {
         </details>
       )}
       <p>
-        {o.watch ? 'Watching for changes every 30 seconds.' : 'Manual refresh.'}{' '}
+        {client.config.snapshot
+          ? 'This revision is pinned. Check for updates in GitHub → Downloads.'
+          : o.watch
+            ? 'Watching for changes every 30 seconds.'
+            : 'Manual refresh.'}{' '}
         {o.persist
           ? 'The saved index contains sensitive project metadata.'
           : 'The temporary index is discarded when this session ends.'}
@@ -645,6 +650,7 @@ export function EnginePanel({
       <div className="dialog-title">
         <div>
           <h2>{status.title}</h2>
+          <EvidenceLink />
           <p>Large repository engine · {status.options.persist ? 'Saved index' : 'Private session'}</p>
         </div>
         <button className="icon-btn" onClick={() => open()} aria-label="Close repository index">
@@ -663,6 +669,16 @@ export function EnginePanel({
         {status.error && (
           <p className="eng-error" role="alert">
             {status.error}
+          </p>
+        )}
+        {tab === 'progress' && client.config.snapshot && (
+          <p className="gh-snapshot">
+            {client.config.snapshot.saved.location === 'temporary'
+              ? 'Temporary download · Removed at session end'
+              : 'Saved ZIP · Open repository → Open from GitHub → Downloads'}
+            {client.config.snapshot.saved.skipped
+              ? ' · ' + client.config.snapshot.saved.skipped + ' links skipped'
+              : ''}
           </p>
         )}
         {tab === 'progress' && <Progress cancel={leave} />}

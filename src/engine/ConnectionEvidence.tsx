@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { EvidenceLink } from '../github/Links'
+import { Fragment, useEffect, useState } from 'react'
 import type { Link, Model } from '../model'
 import { useEngine } from './context'
 import { describeError } from './client'
@@ -50,18 +51,20 @@ export function ConnectionEvidence({ model, link }: { model: Model; link: Link }
         ) : (
           <>
             {result.rows.map((r, i) => (
-              <button
-                key={i}
-                className="evidence-line"
-                title={r.source + ' → ' + r.destination}
-                onClick={() => engine.read(r, r.line)}
-              >
-                <span>{r.match}</span>
-                <small>
-                  {r.path}:{r.line}
-                </small>
-                <small>→ {r.destination}</small>
-              </button>
+              <Fragment key={i}>
+                <button
+                  className="evidence-line"
+                  title={r.source + ' → ' + r.destination}
+                  onClick={() => engine.read(r, r.line)}
+                >
+                  <span>{r.match}</span>
+                  <small>
+                    {r.path}:{r.line}
+                  </small>
+                  <small>→ {r.destination}</small>
+                </button>
+                <EvidenceLink path={r.path} line={r.line} />
+              </Fragment>
             ))}
             {offset > 0 && (
               <button className="text-btn" onClick={() => change(Math.max(0, offset - 48))}>

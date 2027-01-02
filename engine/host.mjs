@@ -9,10 +9,11 @@ const id = () => randomBytes(32).toString('hex')
 const error = (message) => ({ error: message })
 
 class Session {
-  constructor(root, title, identity, options, approval, custom) {
+  constructor(root, title, identity, options, approval, custom, archive) {
     this.key = id()
-    this.remote = !root
-    this.saved = options.persist ? (root ? 'cli' : 'picker:' + identity) : null
+    this.remote = !root && !archive
+    this.archive = archive
+    this.saved = options.persist ? (root ? 'cli' : 'folder:' + identity) : null
     if (this.saved && [...sessions.values()].some((s) => s.saved === this.saved))
       throw Error('This saved index is open in another tab. Close that session first.')
     this.last = Date.now()
@@ -23,7 +24,7 @@ class Session {
     this.outstanding = new Set()
     this.worker = new Worker(new URL('./coordinator.mjs', import.meta.url), {
       execArgv: [],
-      workerData: { root, title, options, identity, approval, custom },
+      workerData: { root, title, options, identity, approval, custom, archive: archive?.file },
       resourceLimits: { maxOldGenerationSizeMb: Math.max(96, Math.floor(options.memory * 0.29)) },
     })
     this.worker.on('error', () =>
@@ -71,7 +72,7 @@ class Session {
     if (!this.remote || !this.outstanding.delete(msg.io)) throw Error('Invalid response.')
     this.worker.postMessage({ io: msg.io, value: msg.value, error: !!msg.error })
   }
-  async stop(message = expired, forget = false) {
+  async stop(message = expired, forget = false, restart = false) {
     if (this.closed) return
     this.closed = true
     for (const send of this.waiters) send(error(message))
@@ -89,16 +90,23 @@ class Session {
     } finally {
       sessions.delete(this.key)
       clearTimeout(timer)
+      await this.archive?.release(restart).catch(() => {})
     }
   }
 }
-// A closed tab normally calls stop with keepalive. Also expire abandoned
-// sessions (browser crash, lost connection, terminated page).
+// A closed tab normally sends a keepalive close. If an active GitHub tab
+// disappears with its connection, allow five missed status polls before
+// reclaiming the snapshot. Background tabs can have heavily throttled timers.
 setInterval(() => {
-  for (const session of sessions.values()) if (Date.now() - session.last > 180000) void session.stop()
-}, 30000).unref()
+  const now = Date.now()
+  for (const session of sessions.values()) {
+    const disconnected = session.foregroundSocket?.destroyed && !session.pending.size
+    const lifetime = disconnected ? 15000 : 180000
+    if (now - session.last > lifetime) void session.stop()
+  }
+}, 5000).unref()
 
-export async function engineRequest(req, send, root, defaults) {
+export async function engineRequest(req, send, root, defaults, downloads) {
   function json(status, value) {
     send(status, JSON.stringify(value), 'application/json; charset=utf-8')
   }
@@ -116,31 +124,40 @@ export async function engineRequest(req, send, root, defaults) {
     if (action === 'open') {
       if (sessions.size >= 6) throw Error('Close another engine session first.')
       const picker = args.mode === 'picker'
-      if (!picker && (!root || args.mode !== 'local'))
+      const snapshot = args.mode === 'github' && !!downloads
+      if (!picker && !snapshot && (!root || args.mode !== 'local'))
         throw Error('Start the viewer with --large --repo to open a server folder.')
-      const options = engineOptions(args.options ?? (picker ? {} : defaults))
+      const options = engineOptions(args.options ?? (picker || snapshot ? {} : defaults))
       if (picker && options.persist && !/^[a-f0-9]{64}$/.test(args.identity))
         throw Error('Unable to identify the saved folder.')
-      const s = new Session(
-        picker ? undefined : root,
-        picker ? String(args.title || 'Repository').slice(0, 256) : basename(root),
-        picker ? args.identity : undefined,
-        options,
-        ['auto', 'manual'].includes(args.approval) ? args.approval : 'ask',
-        args.custom === true,
-      )
-      const reply = await s.call('start', {})
-      if (reply.error) {
-        await s.stop()
-        throw Error(reply.error)
+      const archive = snapshot ? downloads().attach(args.ticket, options.persist) : undefined
+      let s
+      try {
+        s = new Session(
+          picker || snapshot ? undefined : root,
+          archive?.title ?? (picker ? String(args.title || 'Repository').slice(0, 256) : basename(root)),
+          archive?.identity ?? (picker ? args.identity : undefined),
+          options,
+          ['auto', 'manual'].includes(args.approval) ? args.approval : 'ask',
+          args.custom === true,
+          archive,
+        )
+        const reply = await s.call('start', {})
+        if (reply.error) throw Error(reply.error)
+        return json(200, { key: s.key, status: reply.value })
+      } catch (error) {
+        if (s) await s.stop()
+        else await archive?.release(false)
+        throw error
       }
-      return json(200, { key: s.key, status: reply.value })
     }
     const s = sessions.get(req.headers['x-stack-session'])
     if (!s || s.closed) return json(410, error(expired))
     s.last = Date.now()
+    if (s.archive && action === 'status')
+      s.foregroundSocket = args.foreground === true ? req.socket : undefined
     if (action === 'close' || action === 'forget') {
-      await s.stop(expired, action === 'forget')
+      await s.stop(expired, action === 'forget', args.restart === true)
       return json(200, { closed: true })
     }
     if (action === 'pull') return json(200, await s.pull())

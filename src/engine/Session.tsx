@@ -84,7 +84,10 @@ export function Session({ client, children, report, restart, leave }: Props) {
       timer: number
     async function poll() {
       try {
-        const state = await client.control('status')
+        const state = await client.control(
+          'status',
+          client.config.snapshot ? { foreground: !document.hidden } : {},
+        )
         if (!live) return
         setConnection('')
         setStatus(state)

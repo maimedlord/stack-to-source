@@ -10,6 +10,7 @@ import { compareNames, eligible, skipDir, ImportBudget, MAX_DEPTH } from './src/
 
 const options = {
   repo: { type: 'string' },
+  downloads: { type: 'string' },
   large: { type: 'boolean' },
   scope: { type: 'string' },
   memory: { type: 'string' },
@@ -26,7 +27,7 @@ const options = {
 const { values: opts } = parseArgs({ options })
 if (opts.help) {
   console.log(
-    'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--stop]\nOptional engine: --large --repo path [--scope application|extended|dependencies|complete] [--memory MiB] [--workers N] [--watch] [--persist] [--no-stream] [--no-journeys]\nThe viewer listens on loopback only. It does not execute repository code.',
+    'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--downloads directory] [--stop]\nOptional engine: --large --repo path [--scope application|extended|dependencies|complete] [--memory MiB] [--workers N] [--watch] [--persist] [--no-stream] [--no-journeys]\nThe viewer listens on loopback only. It does not execute repository code.',
   )
   process.exit(0)
 }
@@ -194,7 +195,7 @@ const types = {
   '.txt': 'text/plain; charset=utf-8',
 }
 const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
-let activeScan
+let activeScan, github
 const server = createServer(async (req, res) => {
   function send(status, body = '', mime = 'text/plain; charset=utf-8') {
     res.writeHead(status, {
@@ -213,15 +214,25 @@ const server = createServer(async (req, res) => {
     if (!hosts.includes(host) || (req.headers.origin && req.headers.origin !== 'http://' + host))
       return send(403, 'Use this server directly on localhost.')
     const pathname = new URL(req.url, 'http://' + host).pathname
-    if (pathname === '/api/engine') {
+    if (pathname === '/api/engine' || pathname === '/api/github') {
       if (req.method !== 'POST') return send(405)
       if (
         req.headers['x-stack-to-source-local'] !== '1' ||
         !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])
       )
         return send(403)
+      if (pathname === '/api/github') {
+        github ??= await import('./github/http.mjs')
+        return await github.githubRequest(req, res, send, opts.downloads)
+      }
       const { engineRequest } = await import('./engine/host.mjs')
-      return await engineRequest(req, send, opts.large ? folder : undefined, engineDefaults)
+      return await engineRequest(
+        req,
+        send,
+        opts.large ? folder : undefined,
+        engineDefaults,
+        github ? () => github.downloads(opts.downloads) : undefined,
+      )
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     if (pathname === '/api/project' || pathname === '/api/viewers') {

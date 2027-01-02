@@ -1,3 +1,4 @@
+import { EvidenceLink } from '../github/Links'
 import { useState, useMemo, useRef, useLayoutEffect, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -259,6 +260,7 @@ function Evidence({ link, props, base }: { link: Link; props: Props; base?: stri
           {text && <code>{text}</code>}
         </button>
       )}
+      {ev && <EvidenceLink path={ev.file} line={ev.line} />}
       {link.supporting?.length ? (
         <details className="related-lines" onToggle={(e) => setOpen(e.currentTarget.open)}>
           <summary>

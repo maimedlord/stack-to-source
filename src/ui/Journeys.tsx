@@ -11,7 +11,9 @@ import { CopyButton } from './Source'
 import { ZoomSpeedPicker } from './ZoomSpeed'
 import { type Playback, GuideControls, PlayButton } from './Playback'
 import type { StepLink } from '../map/guided'
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { EvidenceLink } from '../github/Links'
+import { useExcerpt } from '../engine/context'
 import {
   ArrowLeft,
   ArrowRight,
@@ -333,7 +335,6 @@ function Excerpt({ model, p }: { model: Model; p: Proof }) {
   const content = useExcerpt(model, p.file, p.line)
   return content.replace(/([a-z][\w+.-]*:\/\/)[^/\s'"]+@/gi, '$1…@')
 }
-import { useExcerpt } from '../engine/context'
 export function ProofCards({
   refs,
   model,
@@ -344,24 +345,26 @@ export function ProofCards({
   read: ViewProps['read']
 }) {
   return refs.map((p, i) => (
-    <button
-      key={i}
-      className="evidence-line"
-      title={'Open ' + p.file + ' at line ' + p.line}
-      aria-label={'Read ' + p.label + ' in ' + p.file + ' at line ' + p.line}
-      onClick={() => read(fileID(p.file), p.line)}
-    >
-      <span>
-        {p.label}
-        <ArrowUpRight size={13} />
-      </span>
-      <small>
-        {p.file}:{p.line}
-      </small>
-      <code>
-        <Excerpt model={model} p={p} />
-      </code>
-    </button>
+    <Fragment key={i}>
+      <button
+        className="evidence-line"
+        title={'Open ' + p.file + ' at line ' + p.line}
+        aria-label={'Read ' + p.label + ' in ' + p.file + ' at line ' + p.line}
+        onClick={() => read(fileID(p.file), p.line)}
+      >
+        <span>
+          {p.label}
+          <ArrowUpRight size={13} />
+        </span>
+        <small>
+          {p.file}:{p.line}
+        </small>
+        <code>
+          <Excerpt model={model} p={p} />
+        </code>
+      </button>
+      <EvidenceLink path={p.file} line={p.line} />
+    </Fragment>
   ))
 }
 type EvidenceProps = { model: Model; read: ViewProps['read'] }

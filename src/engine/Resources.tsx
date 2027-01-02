@@ -141,24 +141,30 @@ export function Resources({
       work(false)
     }
   }
-  const checks = toggles.map(([key, label, help]) => (
-    <label key={key}>
-      <input
-        type="checkbox"
-        checked={value[key]}
-        onChange={(e) => set({ ...value, [key]: e.target.checked })}
-      />
-      <span>
-        <b>{label}</b>
-        <small>
-          {help}
-          {key === 'persist' && handle
-            ? ' Your browser also remembers a folder handle to match the index.'
-            : ''}
-        </small>
-      </span>
-    </label>
-  ))
+  const checks = toggles
+    .filter(([key]) => key !== 'watch' || !client?.config.snapshot)
+    .map(([key, label, help]) =>
+      key === 'persist' && client?.config.snapshot?.saved.location === 'temporary' ? (
+        <p key={key}>Temporary downloads use a private index. Download a saved copy to keep an index.</p>
+      ) : (
+        <label key={key}>
+          <input
+            type="checkbox"
+            checked={value[key]}
+            onChange={(e) => set({ ...value, [key]: e.target.checked })}
+          />
+          <span>
+            <b>{label}</b>
+            <small>
+              {help}
+              {key === 'persist' && handle
+                ? ' Your browser also remembers a folder handle to match the index.'
+                : ''}
+            </small>
+          </span>
+        </label>
+      ),
+    )
   return (
     <form
       className="eng-resources"

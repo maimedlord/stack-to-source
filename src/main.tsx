@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { EngineClient } from './engine/client'
+import { Hub } from './github/Hub'
 import { EngineLaunch } from './engine/Resources'
 import { Session } from './engine/Session'
 import { EngineBar } from './engine/Panel'
@@ -68,9 +69,10 @@ import './ui/timing.css'
 import './ui/themes.css'
 import './ui/appearance.css'
 import './engine/engine.css'
+import './github/github.css'
 
 type Modal =
-  | { kind: 'help' | 'open' | 'find' | 'settings' | 'engine' }
+  | { kind: 'help' | 'open' | 'find' | 'settings' | 'engine' | 'github' }
   | { kind: 'source'; target: SourceTarget }
   | { kind: 'newpath'; from?: string; edit?: Pathway }
   | { kind: 'link'; from: string }
@@ -540,23 +542,25 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     [model],
   )
   const modalLabel =
-    modal?.kind === 'engine'
-      ? 'Large repository engine'
-      : modal?.kind === 'settings'
-        ? 'Settings'
-        : modal?.kind === 'help'
-          ? 'Help and shortcuts'
-          : modal?.kind === 'open'
-            ? 'Open repository'
-            : modal?.kind === 'source'
-              ? 'Source viewer'
-              : modal?.kind === 'newpath'
-                ? 'Feature path'
-                : modal?.kind === 'link'
-                  ? 'New connection'
-                  : modal?.kind === 'service'
-                    ? 'Map service'
-                    : 'Search'
+    modal?.kind === 'github'
+      ? 'GitHub repositories'
+      : modal?.kind === 'engine'
+        ? 'Large repository engine'
+        : modal?.kind === 'settings'
+          ? 'Settings'
+          : modal?.kind === 'help'
+            ? 'Help and shortcuts'
+            : modal?.kind === 'open'
+              ? 'Open repository'
+              : modal?.kind === 'source'
+                ? 'Source viewer'
+                : modal?.kind === 'newpath'
+                  ? 'Feature path'
+                  : modal?.kind === 'link'
+                    ? 'New connection'
+                    : modal?.kind === 'service'
+                      ? 'Map service'
+                      : 'Search'
   return (
     <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')} inert={busy}>
       {!full && (
@@ -718,6 +722,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           wide={modal.kind === 'source'}
           extra={modal.kind}
         >
+          {modal.kind === 'github' && <Hub open={open} close={close} />}
           {modal.kind === 'engine' && <EngineLaunch open={open} close={close} />}
           {modal.kind === 'source' && engine && (
             <IndexedReader
@@ -755,6 +760,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           {modal.kind === 'find' && <Finder model={model} pick={pick} />}
           {modal.kind === 'open' && (
             <OpenDialog
+              github={import.meta.env.DEV ? undefined : () => setModal({ kind: 'github' })}
               large={import.meta.env.DEV ? undefined : () => setModal({ kind: 'engine' })}
               close={close}
               folder={(source) => {
@@ -925,7 +931,10 @@ function App() {
           const prior = activeEngine.current
           activeEngine.current = undefined
           setProject(undefined)
-          await prior.close(forget)
+          await prior.close(
+            forget,
+            !!req.restart && !!req.snapshot && req.snapshot.ticket === prior.config.snapshot?.ticket,
+          )
         }
         const engine = await new EngineClient(req).connect()
         if (signal.aborted) {
