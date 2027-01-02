@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import { engineOptions } from '../src/engine/options.ts'
+import { checkedReserve } from '../src/engine/planning.ts'
 
 const sessions = new Map()
 const expired = 'The local session ended. Open the folder again.'
@@ -9,7 +10,7 @@ const id = () => randomBytes(32).toString('hex')
 const error = (message) => ({ error: message })
 
 class Session {
-  constructor(root, title, identity, options, approval, custom, archive) {
+  constructor(root, title, identity, options, approval, custom, archive, ai) {
     this.key = id()
     this.remote = !root && !archive
     this.archive = archive
@@ -24,7 +25,7 @@ class Session {
     this.outstanding = new Set()
     this.worker = new Worker(new URL('./coordinator.mjs', import.meta.url), {
       execArgv: [],
-      workerData: { root, title, options, identity, approval, custom, archive: archive?.file },
+      workerData: { root, title, options, identity, approval, custom, ai, archive: archive?.file },
       resourceLimits: { maxOldGenerationSizeMb: Math.max(96, Math.floor(options.memory * 0.29)) },
     })
     this.worker.on('error', () =>
@@ -141,6 +142,7 @@ export async function engineRequest(req, send, root, defaults, downloads) {
           ['auto', 'manual'].includes(args.approval) ? args.approval : 'ask',
           args.custom === true,
           archive,
+          checkedReserve(args.ai),
         )
         const reply = await s.call('start', {})
         if (reply.error) throw Error(reply.error)

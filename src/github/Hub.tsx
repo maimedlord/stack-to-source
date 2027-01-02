@@ -299,8 +299,8 @@ export function Hub({ close, open }: { close: () => void; open: (request: Engine
               </button>
               <p className="gh-note">
                 <ShieldCheck size={16} />
-                GitHub receives your repository request. Analysis stays on this computer. No sign-in or
-                code execution.
+                GitHub receives your repository request. Indexing runs locally. No sign-in or code
+                execution. Optional AI requests have a separate review.
               </p>
             </>
           )}

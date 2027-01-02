@@ -297,6 +297,7 @@ export function Wires({
   opts,
   cue,
   open,
+  ask,
 }: {
   scene: Scene
   view: Camera
@@ -307,6 +308,7 @@ export function Wires({
   opts: WireOptions
   cue?: ConnectionCue
   open: (pack: WirePack) => void
+  ask?: (x: number, y: number, link: Link) => void
 }) {
   if (opts.mode === 'none' || (opts.mode === 'selection' && !selected && !emphasis)) return null
   const groups = collectWires(scene, view, links, selected, emphasis)
@@ -369,7 +371,19 @@ export function Wires({
           const weight = broad || detailed ? 1.75 : 1.25
           const radius = broad ? 3.7 : 2.7
           return (
-            <g className="wire" key={key} opacity={opacity * (1 - strength)} style={{ color }}>
+            <g
+              className="wire"
+              key={key}
+              onContextMenu={(e) => {
+                if (ask) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  ask(e.clientX, e.clientY, group.links[0])
+                }
+              }}
+              opacity={opacity * (1 - strength)}
+              style={{ color }}
+            >
               <g className="wire-ink" fill="none" stroke="currentColor">
                 <path d={r.d} strokeWidth={weight} strokeOpacity={detailed ? 0.99 : 0.75} />
                 {opts.motion && broad && (

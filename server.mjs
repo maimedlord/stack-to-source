@@ -183,7 +183,14 @@ async function scan() {
   if (folder) await walk(folder)
   const warnings = budget.warnings()
   if (!inputs.length) throw Error('No supported sources or configurations found in the selected paths.')
-  return JSON.stringify({ title: folder ? basename(folder) : 'Services', inputs, warnings })
+  return JSON.stringify({
+    title: folder ? basename(folder) : 'Services',
+    inputs,
+    warnings,
+    repositoryId: createHash('sha256')
+      .update('settings:' + (folder ?? JSON.stringify(extras)))
+      .digest('hex'),
+  })
 }
 const types = {
   '.js': 'text/javascript; charset=utf-8',
@@ -197,15 +204,16 @@ const types = {
 const hosts = ['127.0.0.1:' + port, 'localhost:' + port]
 let activeScan, github
 const server = createServer(async (req, res) => {
-  function send(status, body = '', mime = 'text/plain; charset=utf-8') {
+  function send(status, body = '', mime = 'text/plain; charset=utf-8', localWorker = false) {
     res.writeHead(status, {
       'Content-Type': mime,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cross-Origin-Resource-Policy': 'same-origin',
-      'Content-Security-Policy':
-        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'",
+      'Content-Security-Policy': localWorker
+        ? "default-src 'none'; connect-src http://127.0.0.1:*;"
+        : "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'",
     })
     res.end(body)
   }
@@ -214,13 +222,17 @@ const server = createServer(async (req, res) => {
     if (!hosts.includes(host) || (req.headers.origin && req.headers.origin !== 'http://' + host))
       return send(403, 'Use this server directly on localhost.')
     const pathname = new URL(req.url, 'http://' + host).pathname
-    if (pathname === '/api/engine' || pathname === '/api/github') {
+    if (pathname === '/api/engine' || pathname === '/api/github' || pathname === '/api/ai') {
       if (req.method !== 'POST') return send(405)
       if (
         req.headers['x-stack-to-source-local'] !== '1' ||
         !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])
       )
         return send(403)
+      if (pathname === '/api/ai') {
+        const { aiRequest } = await import('./ai/gateway.mjs')
+        return await aiRequest(req, res, send)
+      }
       if (pathname === '/api/github') {
         github ??= await import('./github/http.mjs')
         return await github.githubRequest(req, res, send, opts.downloads)
@@ -265,13 +277,13 @@ const server = createServer(async (req, res) => {
     }
     const path = pathname === '/' ? '/index.html' : pathname === '/guide' ? '/guide.html' : pathname
     if (
-      !/^\/(?:index\.html|guide\.html|stack-to-source\.svg|license\.txt|third-party-notices\.txt|assets\/[\w.-]+\.(?:js|css|woff2|svg))$/.test(
+      !/^\/(?:index\.html|guide\.html|ai-loopback\.js|stack-to-source\.svg|license\.txt|third-party-notices\.txt|assets\/[\w.-]+\.(?:js|css|woff2|svg))$/.test(
         path,
       )
     )
       return send(404)
     const payload = await readFile(resolve(base, '.' + path))
-    return send(200, payload, types[extname(path)])
+    return send(200, payload, types[extname(path)], path === '/ai-loopback.js')
   } catch (err) {
     if (err.code === 'ENOENT') return send(404)
     console.error('Load failed:', err.message)

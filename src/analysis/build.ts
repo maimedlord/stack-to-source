@@ -49,6 +49,7 @@ export type Linker = (
 ) => void
 export type BuildRequest = {
   title: string
+  repositoryId?: string
   inputs: Input[]
   skipJourneys?: boolean
   journeyLimit?: number

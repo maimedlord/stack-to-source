@@ -55,7 +55,9 @@ export class Engine {
     custom = false,
     probe,
     sampleMs,
+    ai,
   }) {
+    this.ai = ai
     this.options = engineOptions(options)
     this.io = io
     this.title = title
@@ -157,6 +159,7 @@ export class Engine {
       bytes / 1048576,
       prior ? prior / 1048576 : null,
       this.count.reused,
+      this.ai,
     )
     if (!this.reviewPending) return
     const plan = this.assessment

@@ -53,6 +53,7 @@ type StageProps = {
   read: (id: string, n?: number) => void
   clear: () => void
   openWire: (pack: WirePack) => void
+  ask?: (x: number, y: number, id?: string, line?: number, link?: Link) => void
   line?: { id: string; n: number }
   collapsed: boolean
   expand: () => void
@@ -236,6 +237,14 @@ export function Stage(props: StageProps) {
       }}
       onClick={(e) => click(e)}
       onDoubleClick={(e) => click(e, true)}
+      onContextMenu={(e) => {
+        const target = e.target as Element
+        if (!props.ask || target.closest('[data-hud]')) return
+        e.preventDefault()
+        const id = target.closest<HTMLElement>('[data-node]')?.dataset.node
+        const line = target.closest<HTMLElement>('[data-line]')?.dataset.line
+        props.ask(e.clientX, e.clientY, id, line ? Number(line) : undefined)
+      }}
       onKeyDown={(e) => {
         const node = (e.target as Element).closest<HTMLElement>('[data-node]')
         if (!node || (e.target as Element).closest('[data-hud]')) return
@@ -283,6 +292,7 @@ export function Stage(props: StageProps) {
               opts={opts}
               cue={camera.cue}
               open={props.openWire}
+              ask={props.ask ? (x, y, link) => props.ask!(x, y, undefined, undefined, link) : undefined}
             />
           )}
         </>

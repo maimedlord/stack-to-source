@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "adapter": "ollama",
+  "name": "Local architecture review",
+  "baseURL": "http://127.0.0.1:11434",
+  "model": "",
+  "actions": [
+    {
+      "label": "Review service boundaries",
+      "instruction": "Explain which services own the selected behavior. Cite each handoff, flag ambiguous ownership and suggest what to check next."
+    },
+    {
+      "label": "Onboard a developer",
+      "instruction": "Guide a new teammate through the reviewed files. Start at an entry point and explain the role of each stop, ending with the most useful next question."
+    },
+    {
+      "label": "Review maintainability",
+      "instruction": "Identify responsibilities that may be hard to test or change. Cite the relevant source locations and explain how a developer could verify each concern."
+    }
+  ]
+}

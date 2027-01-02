@@ -17,6 +17,11 @@ export default defineConfig({
   fullyParallel: true,
   webServer: [
     {
+      command: 'node tests/fixtures/ai-server.mjs --port 47177 --large --repo examples/marketplace',
+      url: 'http://127.0.0.1:47177/',
+      reuseExistingServer: false,
+    },
+    {
       command: 'node tests/fixtures/github-server.mjs --port 47176',
       url: 'http://127.0.0.1:47176/',
       reuseExistingServer: false,

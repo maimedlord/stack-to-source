@@ -23,7 +23,7 @@
     "test:engine": "node --test tests/engine/*.test.mjs",
     "test:browser": "playwright test",
     "verify": "npm run check && npm run test:browser",
-    "format": "prettier --write src tests engine scripts docs/guide.css server.mjs index.html tsconfig.json playwright.config.ts vite.config.ts"
+    "format": "prettier --write src tests engine ai public/ai-loopback.js scripts docs/guide.css server.mjs index.html tsconfig.json playwright.config.ts vite.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.2",

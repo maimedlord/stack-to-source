@@ -221,6 +221,15 @@ function Progress({ cancel }: { cancel: () => void }) {
         Memory includes other sessions in this viewer. The budget guides workers and SQLite. Browser
         memory is separate.
       </p>
+      {status.assessment?.ai && (
+        <p className="ai-capacity">
+          Local AI ·{' '}
+          {status.assessment.ai.unknown
+            ? 'Unknown model size'
+            : status.assessment.ai.additional + ' MiB additional reserve'}{' '}
+          at assessment. Restart the index to apply new provider settings.
+        </p>
+      )}
       {status.indexBytes !== undefined && status.assessment && (
         <p>
           Index size {size(status.indexBytes)} · Estimated {size(status.assessment.indexSize * 1048576)}
