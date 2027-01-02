@@ -1,3 +1,4 @@
+import type { EngineRequest } from './engine/types'
 import { type Model } from './model'
 import type { BuildRequest } from './analysis/build'
 export { readBrowserFiles } from './analysis/importFiles'
@@ -22,7 +23,7 @@ export async function selfProject(): Promise<BuildRequest> {
   )
   return { title: 'Stack to Source', inputs }
 }
-export async function serverProject(): Promise<BuildRequest | null> {
+export async function serverProject(): Promise<BuildRequest | EngineRequest | null> {
   if (import.meta.env.DEV) return null
   const res = await fetch('/api/project', {
     headers: { 'X-Stack-To-Source-Local': '1' },

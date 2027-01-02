@@ -140,13 +140,15 @@ export function RunningProjects({ menu = false }: { menu?: boolean }) {
 export function OpenDialog({
   close,
   folder,
+  large,
   config,
   demo,
   self,
   server,
 }: Close & {
   folder: (source: FolderChoice) => void
-  config: () => void
+  large?: () => void
+  config?: () => void
   demo: () => void
   self: () => void
   server?: () => void
@@ -194,14 +196,26 @@ export function OpenDialog({
           </span>
           <ChevronRight size={16} />
         </button>
-        <button className="choice" onClick={config}>
-          <FilePlus size={21} />
-          <span>
-            <b>Attach service files</b>
-            <small>Add configuration to the current system</small>
-          </span>
-          <ChevronRight size={16} />
-        </button>
+        {large && (
+          <button className="choice" onClick={large}>
+            <Server size={21} />
+            <span>
+              <b>Large repository engine</b>
+              <small>Optional local index · Stream files and explore every folder</small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        )}
+        {config && (
+          <button className="choice" onClick={config}>
+            <FilePlus size={21} />
+            <span>
+              <b>Attach service files</b>
+              <small>Add configuration to the current system</small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        )}
         {server && (
           <button className="choice" onClick={server}>
             <Server size={21} />
@@ -232,7 +246,7 @@ export function OpenDialog({
         </button>
       </div>
       <div className="dialog-note">
-        Source files stay in this tab. Hidden files and common secret filenames are skipped.
+        Regular picker files stay in this tab. It skips hidden files and common secret filenames.
         {native && (
           <div className="standard-picker">
             <button type="button" onClick={() => folder('standard')}>
@@ -365,6 +379,11 @@ export function Finder({
     </div>
   )
 }
+import { useEngine } from '../engine/context'
+function AnnotationStorage() {
+  const engine = useEngine()
+  return <small>{engine ? 'This map view only' : 'Saved in this browser'}</small>
+}
 export function CreatePath({
   model,
   save,
@@ -430,7 +449,7 @@ export function CreatePath({
         </div>
         <Finder compact model={model} pick={(id) => setSteps([...steps, id])} excluded={steps} />
         <div className="actions">
-          <small>Saved in this browser</small>
+          <AnnotationStorage />
           <button
             className="btn primary"
             disabled={!name.trim() || steps.length < 2}
@@ -490,7 +509,7 @@ export function CreateLink({
           <Finder compact model={model} excluded={[from]} pick={setDest} />
         )}
         <div className="actions">
-          <small>Saved in this browser</small>
+          <AnnotationStorage />
           <button
             className="btn primary"
             disabled={!dest || !label.trim()}
@@ -581,7 +600,7 @@ export function EditService({
               Restore original
             </button>
           ) : (
-            <small>Saved in this browser</small>
+            <AnnotationStorage />
           )}
           <button
             className="btn primary"
@@ -670,7 +689,9 @@ export function Help({ close, model }: Close & { model: Model }) {
         </p>
         <p>
           Imports and calls are best supported in Python and JS/TS. Other formats may show fewer details.
-          Up to 3,500 files, 512 KiB per file and 24 MiB per map.
+          {model.index
+            ? 'The large repository engine loads map sections and source pages on demand. Open the index for coverage, scope, limits and memory use. Double-click a folder to open it or use Files to include an excluded folder. Annotations last for the current map view.'
+            : 'Regular imports support up to 3,500 files, 512 KiB per file and 24 MiB per map. For larger projects use Open repository → Large repository engine in the built local viewer.'}
         </p>
         {!import.meta.env.DEV && (
           <a className="help-guide" href="/guide" target="_blank" rel="noopener noreferrer">

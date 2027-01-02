@@ -50,6 +50,8 @@ export type Linker = (
 export type BuildRequest = {
   title: string
   inputs: Input[]
+  skipJourneys?: boolean
+  journeyLimit?: number
   paths?: Pathway[]
   sample?: boolean
   warnings?: string[]
@@ -857,29 +859,32 @@ export function buildModel(request: BuildRequest): Model {
     for (const query of f.facts.sql) database(f, query, undefined, query.refs)
   for (const q of mappedQueries(sources, embedded).concat(drizzle.queries, java.queries))
     database(q.file, q.query, q.table, q.refs, q.gap)
-  model.journeys = inferJourneys(
-    model,
-    http,
-    proxies,
-    queries,
-    events,
-    addresses,
-    apps,
-    sources,
-    wiring.mounts,
-    (client, endpoint, label, refs) => {
-      link(
-        client.from,
-        endpoint.owner,
-        'request',
-        label,
-        client.path,
-        client.req.line,
-        'Matched HTTP method and path',
-        refs,
+  model.journeys = request.skipJourneys
+    ? []
+    : inferJourneys(
+        model,
+        http,
+        proxies,
+        queries,
+        events,
+        addresses,
+        apps,
+        sources,
+        wiring.mounts,
+        (client, endpoint, label, refs) => {
+          link(
+            client.from,
+            endpoint.owner,
+            'request',
+            label,
+            client.path,
+            client.req.line,
+            'Matched HTTP method and path',
+            refs,
+          )
+        },
+        request.journeyLimit,
       )
-    },
-  )
   if (!sample && !request.paths) model.paths = traceRequests(model)
   return model
 }

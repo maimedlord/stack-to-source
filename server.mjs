@@ -1,3 +1,4 @@
+import { engineOptions } from './src/engine/options.ts'
 import { createServer } from 'node:http'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { readFile, lstat, readdir, realpath, stat } from 'node:fs/promises'
@@ -8,6 +9,14 @@ import { compareNames, eligible, skipDir, ImportBudget, MAX_DEPTH } from './src/
 
 const options = {
   repo: { type: 'string' },
+  large: { type: 'boolean' },
+  scope: { type: 'string' },
+  memory: { type: 'string' },
+  workers: { type: 'string' },
+  persist: { type: 'boolean' },
+  watch: { type: 'boolean' },
+  'no-stream': { type: 'boolean' },
+  'no-journeys': { type: 'boolean' },
   config: { type: 'string', multiple: true, default: [] },
   port: { type: 'string', default: '4173' },
   help: { type: 'boolean', short: 'h' },
@@ -16,7 +25,7 @@ const options = {
 const { values: opts } = parseArgs({ options })
 if (opts.help) {
   console.log(
-    'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--stop]\nThe viewer listens on loopback only. It does not execute repository code.',
+    'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--stop]\nOptional engine: --large --repo path [--scope application|extended|dependencies|complete] [--memory MiB] [--workers N] [--watch] [--persist] [--no-stream] [--no-journeys]\nThe viewer listens on loopback only. It does not execute repository code.',
   )
   process.exit(0)
 }
@@ -92,6 +101,26 @@ if (opts.stop) {
 }
 const folder = opts.repo ? await realpath(opts.repo) : undefined
 if (folder && !(await stat(folder)).isDirectory()) throw new Error('--repo must point to a directory.')
+if (opts.large && (!folder || opts.config.length))
+  throw Error('Use --large with --repo and without external --config files.')
+if (
+  !opts.large &&
+  ['scope', 'workers', 'memory', 'watch', 'persist', 'no-stream', 'no-journeys'].some(
+    (k) => opts[k] !== undefined,
+  )
+)
+  throw Error('Engine settings require --large --repo path.')
+const engineDefaults = opts.large
+  ? engineOptions({
+      scope: opts.scope ?? 'application',
+      workers: Number(opts.workers ?? 2),
+      memory: Number(opts.memory ?? 1024),
+      watch: !!opts.watch,
+      persist: !!opts.persist,
+      stream: !opts['no-stream'],
+      journeys: !opts['no-journeys'],
+    })
+  : undefined
 const extras = await Promise.all(opts.config.map((p) => realpath(p)))
 const base = fileURLToPath(new URL('./dist/', import.meta.url))
 try {
@@ -182,8 +211,18 @@ const server = createServer(async (req, res) => {
     const host = req.headers.host
     if (!hosts.includes(host) || (req.headers.origin && req.headers.origin !== 'http://' + host))
       return send(403, 'Use this server directly on localhost.')
-    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     const pathname = new URL(req.url, 'http://' + host).pathname
+    if (pathname === '/api/engine') {
+      if (req.method !== 'POST') return send(405)
+      if (
+        req.headers['x-stack-to-source-local'] !== '1' ||
+        !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])
+      )
+        return send(403)
+      const { engineRequest } = await import('./engine/host.mjs')
+      return await engineRequest(req, send, opts.large ? folder : undefined, engineDefaults)
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     if (pathname === '/api/project' || pathname === '/api/viewers') {
       if (
         req.headers['x-stack-to-source-local'] !== '1' ||
@@ -193,6 +232,12 @@ const server = createServer(async (req, res) => {
       if (pathname === '/api/viewers')
         return send(200, JSON.stringify(await runningProjects()), 'application/json; charset=utf-8')
       if (!folder && !extras.length) return send(204)
+      if (opts.large)
+        return send(
+          200,
+          JSON.stringify({ engine: true, title: basename(folder), options: engineDefaults }),
+          'application/json; charset=utf-8',
+        )
       activeScan ??= scan().finally(() => {
         activeScan = undefined
       })

@@ -14,7 +14,7 @@ Follow **Place order** from Next.js through FastAPI to PostgreSQL. Try adaptive 
 
 [<img src="docs/parcel-harbor.jpg" alt="Watch Stack to Source trace a checkout in Parcel Harbor on YouTube" width="640">](https://youtu.be/2LROQz5KriY)
 
-[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Contributing](#contributing) · [License](#license)
+[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Large repository engine](#large-repository-engine) · [Contributing](#contributing) · [License](#license)
 
 <!-- /github-only -->
 
@@ -123,7 +123,7 @@ Each row represents a logical request at a call site. Multiple controls can use 
 
 When a supported CommonJS module selects an adapter using an environment variable, the destination picker shows both alternatives and their conditions. Inspect each branch to see its implementation and schema. An unresolved alternative keeps the request partial. A method guard can also rule out a write for one HTTP verb while leaving it visible for another. If a Python test directly asserts an HTTP error status for a request, a potential write stays open for review.
 
-Static analysis can miss runtime URLs, conditional middleware, indirect callbacks, generated queries, complex ORM relationships and dynamically loaded code. The counts describe discovered requests and destinations. They do not measure the share of all possible runtime paths. Unknown steps stay open for review. The Explorer shows up to 250 local requests. Database tracing checks shorter paths first and reports when it reaches a limit of 22 call levels, 1,200 visits, 3,600 queued paths or 96 destinations per request.
+Static analysis can miss runtime URLs, conditional middleware, indirect callbacks, generated queries, complex ORM relationships and dynamically loaded code. The counts describe discovered requests and destinations. They do not measure the share of all possible runtime paths. Unknown steps stay open for review. In regular mode the Explorer shows up to 250 local requests. Database tracing checks shorter paths first and reports when it reaches a limit of 22 call levels, 1,200 visits, 3,600 queued paths or 96 destinations per request.
 
 ## Map a repository
 
@@ -131,7 +131,7 @@ Static analysis can miss runtime URLs, conditional middleware, indirect callback
 
 Select **Open repository → Choose a folder** and choose a project or subtree. You can also drag a single project folder from your file manager onto **Choose a folder**. The viewer reads files locally in your tab. It does not upload them or execute their contents.
 
-**Large repositories.** On browsers that support direct folder access, the picker asks for read access and skips directories such as `node_modules`, `.git`, `.next` and `venv` before listing their contents. Dropping a folder also skips these directories early. The viewer shows progress as it scans, reads and maps the project. Select **Cancel** or press **Escape** during import to keep your previous map.
+**Regular imports of large folders.** On browsers that support direct folder access, the picker asks for read access and skips directories such as `node_modules`, `.git`, `.next` and `venv` before listing their contents. Dropping a folder also skips these directories early. The viewer shows progress as it scans, reads and maps the project. Select **Cancel** or press **Escape** during import to keep your previous map.
 
 If your browser blocks direct access, try dropping the folder or select **Use standard picker**. Browsers without direct folder access use the standard picker automatically. It can take a while to list every file before the viewer gets control. If the browser asks to *upload* thousands of files, cancel that prompt and try dropping the folder instead.
 
@@ -139,7 +139,7 @@ If your browser blocks direct access, try dropping the folder or select **Use st
 - Select a folder and choose **Map as service** to give it a name, role and port. Use **Message queue** for a broker the map hasn't identified. Stack to Source recognizes common broker names such as RabbitMQ, Kafka and ActiveMQ in Compose services and top-level folders. Add a connection from the inspector if the analyzer missed one.
 - Use **+** next to **Feature paths** to choose files, functions and services in the order you want to visit them. Name the path and select **Save path**. This lets you follow asynchronous work, such as a queue publisher and a worker, even when the analyzer cannot connect them.
 
-Browser selections are snapshots. Reopen the folder to load changes or after refreshing the page. The project menu keeps recent selections in memory until you reload or close the tab. Handwritten labels, connections and feature paths are stored in this browser's local storage for the viewer address and project identity. These may include file paths and symbol names. Clearing site data removes the annotations. The viewer does not put source file contents into local storage.
+Regular browser selections are snapshots. Reopen the folder to load changes or after refreshing the page. The project menu keeps recent selections in memory until you reload or close the tab. Handwritten labels, connections and feature paths are stored in this browser's local storage for the viewer address and project identity. These may include file paths and symbol names. Clearing site data removes the annotations. The viewer does not put source file contents into local storage.
 
 ### Start with a repository and external service files
 
@@ -155,7 +155,56 @@ Open [the map on port 4174](http://127.0.0.1:4174/). Replace the example paths w
 
 On Linux and WSL, a second viewer started with `--repo` from the same checkout appears under **Running locally** in **Switch project** and **Open repository**. Select its name to open the map in a new tab. This works even when the browser’s folder picker cannot reach the Linux path. The list uses this checkout’s live process records and shows only project names and loopback ports. If the server stops, start it again with its original arguments.
 
-**Private code** — The viewer listens on `127.0.0.1`. The server takes file paths from its launch arguments. Other processes on your computer can read a project served this way while the viewer runs. Keep the port local and stop the viewer when you finish. The browser picker is a good choice when you want the selected files to stay in the tab.
+**Private code** — The viewer listens on `127.0.0.1`. The server takes file paths from its launch arguments. Other processes on your computer can read a project served this way while the viewer runs. Keep the port local and stop the viewer when you finish. The regular browser picker keeps selected files in the tab. The optional engine uses the loopback server.
+
+## Large repository engine
+
+The regular viewer remains the default. For a large folder, select **Open repository → Large repository engine** in the built local viewer. Choose a scope, select **Choose folder** and grant read access. This option requires a browser with a direct directory picker. It sends the inventory, in-scope content and pages you request to the Stack to Source server on this computer. The regular browser picker keeps the selected files in the tab.
+
+You can also point the server directly at a folder it can read. This avoids browser directory enumeration and works without a browser folder picker. Try the bundled example after building the app.
+
+```sh
+npm start -- --large --repo ./examples/marketplace --port 4175
+```
+
+Open [the engine on port 4175](http://127.0.0.1:4175/). On Linux or WSL, the equivalent launcher is `./start.sh --large --repo ./examples/marketplace --port 4175`. Use a path visible inside the running distribution. External `--config` attachments are available in regular mode. The engine reads only the selected root.
+
+### Choose how much to analyze
+
+The engine inventories the accessible folder tree in every scope. **Files** lists entries outside the current analysis scope too. Paths are classified by name, so check the inventory for unusual project layouts.
+
+| Scope | What is included |
+| --- | --- |
+| Application (default) | First-party source and configuration |
+| Extended | Application plus tests, documentation and examples |
+| Dependencies | Extended plus installed libraries and vendored code |
+| Complete | All accessible regular files, including generated files and build outputs, subject to the safeguards below |
+
+Right-click an entry under **Files** or use its **•••** menu. **Include in analysis** adds a file or folder to the scope. **Remove inclusion** reverses the override. Each change refreshes the index. You can also read individual excluded text files without adding them to analysis.
+
+Common sensitive paths such as `.env` files, key files, secret names and `.git` contents stay out of automatic analysis, even in Complete. To read a protected file, open it in **Files** and choose **Reveal this file**. Recognized binaries, symlinks reported by the filesystem and special files have metadata only. Inaccessible entries and files that change during a read may need a refresh. Hidden files can contain sensitive information. Filename checks cannot detect every credential in source or configuration.
+
+### Explore while indexing
+
+- Open the status button under the toolbar for progress, coverage, server memory, **Pause**, **Resume** and **Refresh index**. A pause takes effect between batches. Results are provisional while work continues.
+- **Files** searches the whole index. Select **Paths**, **Symbols** or **References** to look for names, imports, exports, calls, routes and table references. Open a result to read it. **Map** shows the folder or nearby connections for a file.
+- **Services** lists detected services and technology signals. Double-click a folder on the map to open it. The house and back buttons in the index bar return to the root or previous view. Use **More** for wide folders. **View source references** under a grouped connection opens individual links.
+- **Journeys** lists requests across the index. Choose one to load its evidence, then use the ordinary steps or **Play journey**. The engine fetches visible source and preloads nearby steps into a bounded browser cache. The browser-to-database count requires static evidence for every required step of a browser request. Test requests and other clients are counted separately.
+- The map loads up to 120 direct entries at a time plus a bounded preview of small subfolders. A focused file view shows up to 80 related files. A map also limits symbols and connections for rendering. Use the index for items beyond the current view. Manual labels, connections and feature paths in engine mode last only for that map view.
+
+### Resources and storage
+
+**Engine settings** starts at 1,024 MiB and two analysis workers. Use 256–8,192 MiB and one to eight workers, allowing at least 128 MiB per worker. The budget guides SQLite cache size, analysis groups and worker heaps. It is a working target. The reported memory is the resident size of the local server process including its workers and other sessions. Browser memory is separate.
+
+Supported files receive full-file analysis up to 1 MiB at the default budget. The threshold scales from 256 KiB to 4 MiB with the budget. With streaming enabled, larger text files are scanned in 128 KiB blocks for line positions and opened in pages of up to 256 KiB. Use **Previous page**, **Next page** or enter a line number. Search and copy apply to the current page. Oversized files have no full syntax tree or journey analysis. Unknown text formats can be browsed without language-specific analysis.
+
+The engine uses a local SQLite index and isolated parsing workers. Refresh checks the inventory and file versions, reuses unchanged file facts and recomputes affected groups of related files. A changed group can require reading its unchanged neighbors again. **Refresh automatically** checks 30 seconds after a scan finishes. **Find journeys in the background** is on by default. If you turn it off, use **Journeys → Find journeys now** when ready.
+
+For very large systems the engine analyzes bounded groups of application and test files with supporting imports, services, routes and schemas. It indexes symbols, references and resolvable imports within dependencies and generated files separately. Journeys can miss connections across groups. Each group is limited to 1,500 requests and a bounded amount of evidence. Index coverage is distinct from language support or proof of live behavior.
+
+**Private sessions** use a temporary index. **End session** closes it. Closing the tab also requests cleanup and the server expires abandoned sessions. **Save index on this computer** opts into reuse at `~/.cache/stack-to-source/`. The browser picker also stores a folder handle in IndexedDB to identify the same location after you select it again. Saved metadata includes paths, file versions, symbols, labels, relationships and journey evidence. It can be sensitive even though the index omits source file bodies. Use **Engine settings → Clear saved index** while that saved index is open to remove it and restart privately. Switching to private mode alone leaves an existing saved index intact.
+
+For command-line setup, combine `--large --repo PATH` with `--scope application|extended|dependencies|complete`, `--memory 1024`, `--workers 2`, `--persist`, `--watch`, `--no-stream` or `--no-journeys`. Settings applied in the browser restart that session. The next server launch uses its command-line options.
 
 ## Navigation
 
@@ -186,16 +235,16 @@ Open **Settings → Appearance**. **Original** keeps the familiar dark map and i
 
 ## How to read the map
 
-The directory tree supplies the hierarchy. A browser worker parses source and configuration files to infer services and relationships. Connections are grouped at a distance. Select a line or its label to inspect supporting references.
+The directory tree supplies the hierarchy. In regular mode, a browser worker parses source and configuration files to infer services and relationships. Connections are grouped at a distance. Select a line or its label to inspect supporting references.
 
 - Python and JavaScript/TypeScript have the most detailed support for declarations, imports and calls. Go, Java and Rust also have syntax-aware navigation. Lighter checks recognize selected declarations and references in Ruby, PHP, Dart, C/C++ and Terraform. A navigation link alone does not establish a browser journey.
 - Feature paths give a reading order. Stack to Source does not trace live requests. Generated routes, runtime configuration, ambiguous names and dynamic calls can lead to missing or incorrect links. Check the evidence before depending on a connection.
-- A map can include up to **3,500 supported files**, **512 KiB per file** and **24 MiB combined**. The CLI and folder picker use the same directory order and count accepted files toward the limits. Incomplete import warnings show how many paths were skipped for each reason and the first omitted path. Open a smaller subtree to inspect omitted code.
-- The importer skips hidden entries, common dependency and build directories, binary files and common secret filenames. Credentials embedded in readable source or configuration can still appear. Check what is visible before sharing your screen or screenshots.
+- A regular map can include up to **3,500 supported files**, **512 KiB per file** and **24 MiB combined**. The CLI and folder picker use the same directory order and count accepted files toward the limits. Incomplete import warnings show how many paths were skipped for each reason and the first omitted path. Open a smaller subtree to inspect omitted code.
+- The regular importer skips hidden entries, common dependency and build directories, binary files and common secret filenames. Credentials embedded in readable source or configuration can still appear. Check what is visible before sharing your screen or screenshots.
 
 ## Development
 
-After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for `--repo`, `--config`, the local guide and third-party notices.
+After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for the optional engine, `--repo`, `--config`, the local guide and third-party notices.
 
 ```sh
 npm test
@@ -204,11 +253,13 @@ npx playwright install chromium
 npm run verify
 ```
 
-`npm run verify` runs the analysis and layout tests, type checks, production build and Chromium browser tests. The browser tests use ports 47173 and 47174. On a fresh Linux installation, Chromium may require additional system libraries.
+`npm run verify` runs the analysis and layout tests, type checks, production build, engine tests and Chromium browser tests. After building, `npm run test:engine` runs just the engine tests. For a synthetic scale test, run `npm run benchmark:engine -- 1000000 complete`. It generates small, repeated TypeScript inputs in memory with 1% application files and 99% installed packages. It checks inventory, analysis, refresh and paging. Real projects can take much longer. The browser tests use ports 47173, 47174 and 47175. On a fresh Linux installation, Chromium may require additional system libraries.
 
 | Area | Source |
 | --- | --- |
 | File selection and worker coordination | `src/workspace.ts` |
+| Optional local index, streaming and analysis workers | `engine/` and `scripts/engine.mjs` |
+| Large repository controls, page cache and map views | `src/engine/` |
 | Language parsing, service detection and links | `src/analysis/` |
 | Map geometry, zoom and drawing | `src/model.ts` and `src/map/` |
 | Explorer, inspector and source reader | `src/main.tsx` and `src/ui/` |

@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import type { SourcePage } from '../engine/types'
+import { type ReactNode, Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy, Crosshair, Search, X } from 'lucide-react'
 import { highlightTree, classHighlighter } from '@lezer/highlight'
 import { parser as json } from '@lezer/json'
@@ -109,17 +110,24 @@ export type SourceTarget = { id: string; line?: number }
 export function SourceViewer({
   model,
   target,
+  page,
+  controls,
   onClose,
   locate,
 }: {
   model: Model
   target: SourceTarget
+  page?: SourcePage
+  controls?: ReactNode
   onClose: () => void
   locate: (id: string, n: number) => void
 }) {
   const item = model.items.get(target.id)!
-  const file = model.items.get(fileID(item.file!))!
-  const text = model.files.get(file.file!)!
+  const sourceFile = model.items.get(fileID(item.file!))!
+  // Page-local token identities allow old highlighted text to be collected.
+  const file = useMemo(() => (page ? { ...sourceFile } : sourceFile), [sourceFile, page])
+  const text = page?.text ?? model.files.get(file.file!)!
+  const offset = Math.max(0, (page?.first ?? 1) - 1)
   const lines = useMemo(() => text.split('\n'), [text])
   const [query, setQuery] = useState('')
   const [idx, setIdx] = useState(0)
@@ -134,7 +142,7 @@ export function SourceViewer({
         : [],
     [lines, query],
   )
-  const selected = results[idx] ?? target.line ?? item.span?.start ?? 1
+  const selected = results[idx] ?? Math.max(1, (target.line ?? item.span?.start ?? 1) - offset)
   const [line, setLine] = useState(selected)
   useEffect(() => {
     const el = scroll.current!
@@ -184,14 +192,14 @@ export function SourceViewer({
               item.kind === 'file' && item.span && line >= item.span.start && line <= item.span.end
                 ? item.id
                 : file.id,
-              line,
+              line + offset,
             )
           }}
         >
           <Crosshair size={15} />
           Show on map
         </button>
-        <CopyButton text={text} label="Copy source" />
+        <CopyButton text={text} label={controls ? 'Copy page' : 'Copy source'} />
         <button
           className="icon-btn"
           aria-label="Close source"
@@ -201,6 +209,7 @@ export function SourceViewer({
           <X size={18} />
         </button>
       </header>
+      {controls}
       <div className="reader-tools">
         <Search size={14} />
         <input
@@ -210,8 +219,8 @@ export function SourceViewer({
             setQuery(e.target.value)
             setIdx(0)
           }}
-          placeholder="Find in file"
-          aria-label="Find in file"
+          placeholder={controls ? 'Find on page' : 'Find in file'}
+          aria-label={controls ? 'Find on page' : 'Find in file'}
           onKeyDown={(e) => {
             if (e.key === 'Enter') next(e.shiftKey ? -1 : 1)
           }}
@@ -241,7 +250,8 @@ export function SourceViewer({
         )}
         <span className="grow" />
         <small>
-          {file.lang} · {lines.length} lines
+          {file.lang} · {page?.lines ?? lines.length}{' '}
+          {controls && !page?.lines ? 'lines on page' : 'lines'}
         </small>
       </div>
       <div
@@ -277,7 +287,7 @@ export function SourceViewer({
                 }
                 onClick={() => setLine(n)}
               >
-                <span className="line-num">{n}</span>
+                <span className="line-num">{page?.first === 0 ? '' : n + offset}</span>
                 <code>
                   <CodeLine file={file} text={text} n={n} />
                 </code>
@@ -287,7 +297,7 @@ export function SourceViewer({
         </div>
       </div>
       <footer>
-        Line {line}
+        {page?.first === 0 ? 'Page line' : 'Line'} {line + offset}
         <span className="grow" />
         Read only
       </footer>

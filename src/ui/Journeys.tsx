@@ -329,10 +329,11 @@ export function JourneyList({
     </section>
   )
 }
-function excerpt(model: Model, p: Proof) {
-  const content = model.files.get(p.file)?.split('\n')[p.line - 1]?.trim() || ''
+function Excerpt({ model, p }: { model: Model; p: Proof }) {
+  const content = useExcerpt(model, p.file, p.line)
   return content.replace(/([a-z][\w+.-]*:\/\/)[^/\s'"]+@/gi, '$1…@')
 }
+import { useExcerpt } from '../engine/context'
 export function ProofCards({
   refs,
   model,
@@ -357,7 +358,9 @@ export function ProofCards({
       <small>
         {p.file}:{p.line}
       </small>
-      <code>{excerpt(model, p)}</code>
+      <code>
+        <Excerpt model={model} p={p} />
+      </code>
     </button>
   ))
 }
@@ -589,7 +592,7 @@ export function JourneyPanel({
             {!current.when?.missingHandler && (
               <button className="text-btn" onClick={attach}>
                 <Settings2 size={13} />
-                Attach configuration
+                {model.index ? 'Browse indexed configuration' : 'Attach configuration'}
               </button>
             )}
           </details>
