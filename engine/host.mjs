@@ -9,7 +9,7 @@ const id = () => randomBytes(32).toString('hex')
 const error = (message) => ({ error: message })
 
 class Session {
-  constructor(root, title, identity, options) {
+  constructor(root, title, identity, options, approval, custom) {
     this.key = id()
     this.remote = !root
     this.saved = options.persist ? (root ? 'cli' : 'picker:' + identity) : null
@@ -23,7 +23,7 @@ class Session {
     this.outstanding = new Set()
     this.worker = new Worker(new URL('./coordinator.mjs', import.meta.url), {
       execArgv: [],
-      workerData: { root, title, options, identity },
+      workerData: { root, title, options, identity, approval, custom },
       resourceLimits: { maxOldGenerationSizeMb: Math.max(96, Math.floor(options.memory * 0.29)) },
     })
     this.worker.on('error', () =>
@@ -126,6 +126,8 @@ export async function engineRequest(req, send, root, defaults) {
         picker ? String(args.title || 'Repository').slice(0, 256) : basename(root),
         picker ? args.identity : undefined,
         options,
+        ['auto', 'manual'].includes(args.approval) ? args.approval : 'ask',
+        args.custom === true,
       )
       const reply = await s.call('start', {})
       if (reply.error) {

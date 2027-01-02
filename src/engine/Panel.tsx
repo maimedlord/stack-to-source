@@ -23,21 +23,10 @@ import { describeError } from './client'
 import { scopes, type EngineOptions } from './options'
 import { size } from './Reader'
 import { Resources } from './Resources'
-import type { Architecture, EngineTab, Entry, Inventory, JourneyRow, Page, Phase, Status } from './types'
+import type { Architecture, EngineTab, Entry, Inventory, JourneyRow, Page } from './types'
+import { phase, stepProgress, PressureNote } from './Scan'
 
-const phaseNames: Record<Phase, string> = {
-  idle: 'Getting ready',
-  inventory: 'Finding files',
-  indexing: 'Indexing',
-  linking: 'Linking files',
-  journeys: 'Finding journeys',
-  ready: 'Index ready',
-  error: 'Index stopped',
-}
 const num = (n: number) => n.toLocaleString()
-function phase(status: Status) {
-  return status.paused ? 'Paused' : phaseNames[status.phase]
-}
 function PauseIndex() {
   const { status, action } = useEngine()!
   return status.active ? (
@@ -57,6 +46,7 @@ export function EngineBar() {
   if (!ctx) return null
   const { open, view, page, status, back, navigate } = ctx
   const count = status.count
+  const progress = stepProgress(status)
   const current =
     page.journey?.name ||
     view.service?.replace(/^svc:/, '') ||
@@ -65,10 +55,22 @@ export function EngineBar() {
     phase(status) + ' · ' + num(count.discovered) + ' files found · ' + num(count.indexed) + ' analyzed'
   return (
     <nav className="eng-bar" aria-label="Repository index">
-      <button title={detail} className={'eng-status ' + status.phase} onClick={() => open('progress')}>
+      <button
+        title={detail}
+        className={
+          'eng-status ' +
+          status.phase +
+          (status.active && !status.paused && status.monitor.pressure !== 'critical' ? ' working' : '')
+        }
+        onClick={() => open('progress')}
+      >
         <Database size={14} />
         {phase(status)}{' '}
-        <span>{num(status.phase === 'inventory' ? count.discovered : count.indexed)}</span>
+        <span>
+          {progress
+            ? progress.percent + '%'
+            : num(status.phase === 'inventory' ? count.discovered : count.indexed)}
+        </span>
       </button>
       <button onClick={() => navigate({})} title="Repository overview" aria-label="Repository overview">
         <Home size={15} />
@@ -130,9 +132,10 @@ export function EngineBar() {
     </nav>
   )
 }
-function Progress() {
+function Progress({ cancel }: { cancel: () => void }) {
   const { status, open, action } = useEngine()!
   const { count: c, options: o } = status
+  const step = stepProgress(status)
   const details: [string, number, EngineTab][] = [
     ['Files found', c.discovered, 'files'],
     ['Analyzed', c.indexed, 'files'],
@@ -150,17 +153,14 @@ function Progress() {
         </span>
         <span className="grow" />
         <PauseIndex />
+        {status.active && (
+          <button className="btn" onClick={cancel}>
+            Cancel
+          </button>
+        )}
       </div>
-      {status.active &&
-        (status.phase === 'indexing' ? (
-          <progress
-            max={Math.max(c.eligible, 1)}
-            value={c.processed + c.oversized}
-            aria-label="Indexing files"
-          />
-        ) : (
-          <progress aria-label={phase(status)} />
-        ))}
+      {status.active && <progress max={step?.total} value={step?.done} aria-label={phase(status)} />}
+      <PressureNote status={status} />
       {status.active && (
         <p>Results are provisional. You can explore available files while indexing continues.</p>
       )}
@@ -214,12 +214,27 @@ function Progress() {
       </div>
       <p>
         {num(status.memory)} MiB server process memory · {num(o.memory)} MiB indexing budget ·{' '}
-        {o.workers} worker{o.workers > 1 ? 's' : ''} · {(status.elapsed / 1000).toFixed(1)} s
+        {status.monitor.workers} of {o.workers} workers allowed · {(status.elapsed / 1000).toFixed(1)} s
       </p>
       <p>
         Memory includes other sessions in this viewer. The budget guides workers and SQLite. Browser
         memory is separate.
       </p>
+      {status.indexBytes !== undefined && status.assessment && (
+        <p>
+          Index size {size(status.indexBytes)} · Estimated {size(status.assessment.indexSize * 1048576)}
+        </p>
+      )}
+      {status.monitor.events.length > 0 && (
+        <details className="eng-adjustments">
+          <summary>Recent resource adjustments</summary>
+          {status.monitor.events.map((event, i) => (
+            <p key={i}>
+              {new Date(event.at).toLocaleTimeString()} · {event.message}
+            </p>
+          ))}
+        </details>
+      )}
       <p>
         {o.watch ? 'Watching for changes every 30 seconds.' : 'Manual refresh.'}{' '}
         {o.persist
@@ -650,7 +665,7 @@ export function EnginePanel({
             {status.error}
           </p>
         )}
-        {tab === 'progress' && <Progress />}
+        {tab === 'progress' && <Progress cancel={leave} />}
         {tab === 'files' && <Files />}
         {tab === 'services' && <Services />}
         {tab === 'journeys' && <Journeys />}
@@ -658,7 +673,8 @@ export function EnginePanel({
           <Resources
             initial={status.options}
             handle={!!client.config.handle}
-            apply={restart}
+            client={client}
+            apply={(options) => restart(options)}
             forget={
               status.options.persist
                 ? () => restart({ ...status.options, persist: false }, true)

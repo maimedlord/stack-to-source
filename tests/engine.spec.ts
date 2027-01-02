@@ -4,8 +4,18 @@ const large = 'http://127.0.0.1:47175/'
 const index = (page: Page) => page.getByRole('dialog', { name: 'Repository index' })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).first()
 const tab = (page: Page, name: string) => index(page).getByRole('button', { name, exact: true })
+const review = (page: Page) => page.getByRole('dialog', { name: 'Repository assessment' })
+const progress = (page: Page) => page.getByRole('dialog', { name: 'Repository progress' })
 async function ready(page: Page) {
-  await expect(page.locator('.eng-status')).toContainText('Index ready', { timeout: 12000 })
+  const status = page.locator('.eng-status')
+  await expect(status).toHaveText(/Index ready|Repository assessment/, { timeout: 12000 })
+  if (await review(page).isVisible()) {
+    await review(page)
+      .getByRole('button', { name: /^Start (with recommended settings|indexing|anyway)/ })
+      .click()
+  }
+  await expect(status).toContainText('Index ready', { timeout: 12000 })
+  await expect(progress(page)).toHaveCount(0)
 }
 async function openJourney(page: Page) {
   await page.goto(large)
@@ -155,6 +165,11 @@ test('browser picker is opt-in, scope overrides are reversible and protected fil
   await expect(launch.getByLabel(/Save index/)).not.toBeChecked()
   expect(requests).toEqual([])
   await button(page, 'Choose folder').click()
+  await expect(review(page)).toBeVisible()
+  await expect(review(page)).toContainText('1 in scope')
+  await expect(review(page)).toContainText('Known size')
+  expect(reads).toEqual([])
+  expect(requests).not.toContain('source')
   await ready(page)
   expect(reads).toContain('app.ts')
   expect(reads).not.toContain('index.ts')
@@ -184,6 +199,11 @@ test('Complete scope streams a file beyond the parser budget and jumps to its fi
   const launch = page.getByRole('dialog', { name: 'Large repository engine' })
   await launch.getByLabel(/Complete/).check()
   await button(page, 'Choose folder').click()
+  await review(page)
+    .getByRole('button', { name: /Advanced settings/ })
+    .click()
+  await review(page).getByLabel('Memory budget (MiB)').fill('512')
+  await review(page).getByLabel('Analysis workers').fill('1')
   await ready(page)
   await page.locator('.eng-status').click()
   await expect(index(page)).toContainText('1 streamed')

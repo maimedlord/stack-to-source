@@ -81,6 +81,10 @@ const schema = `
  PRAGMA user_version=1;
 `
 
+// Long sequences of small SQLite write transactions can get much slower
+// with very large page caches. Give larger budgets to parsers and graph windows.
+const cacheKiB = (memory) => Math.min(48 * 1024, Math.floor(memory * 96))
+
 export class Store {
   constructor(file, memory) {
     if (file) {
@@ -106,9 +110,15 @@ export class Store {
       throw Error('Index version changed. Clear the saved index.')
     }
     this.db.exec(
-      `PRAGMA trusted_schema=OFF; PRAGMA cache_size=-${Math.floor(memory * 96)}; PRAGMA temp_store=FILE; PRAGMA mmap_size=0; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000; PRAGMA secure_delete=ON;` +
+      `PRAGMA trusted_schema=OFF; PRAGMA cache_size=-${cacheKiB(memory)}; PRAGMA temp_store=FILE; PRAGMA mmap_size=0; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000; PRAGMA secure_delete=ON;` +
         schema,
     )
+  }
+  size() {
+    return this.sql('PRAGMA page_count').get().page_count * this.sql('PRAGMA page_size').get().page_size
+  }
+  setBudget(memory) {
+    this.db.exec(`PRAGMA cache_size=-${cacheKiB(memory)}`)
   }
   sql(s) {
     let p = this.statements.get(s)
