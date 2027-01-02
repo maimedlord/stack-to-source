@@ -1,6 +1,6 @@
 import { Check, ChevronRight, CircleAlert, Minus, Settings2 } from 'lucide-react'
 import {
-  type Destination,
+  type JourneyStatus,
   type Journey,
   type JourneyBranch,
   type Origin,
@@ -14,23 +14,30 @@ export const origins: Record<Origin, string> = {
   job: 'Background job',
   client: 'API client',
 }
-export const destinations: Record<Destination, string> = {
+export const destinations: Record<JourneyStatus, string> = {
   database: 'To table',
   response: 'Response',
+  conditional: 'Conditional',
   partial: 'Partial',
 }
-export const statusLabel = (branch: JourneyBranch) =>
-  branch.status === 'database'
-    ? 'Source complete'
-    : branch.status === 'response'
-      ? 'Response verified'
-      : 'Partial source path'
-export const deploymentLabel = (j: Journey) =>
-  j.deployment === 'configured'
+export const statusLabel = (branch: JourneyBranch) => {
+  const label = branch.when?.missingHandler
+    ? 'No matching handler'
+    : branch.status === 'database'
+      ? 'Source complete'
+      : branch.status === 'response'
+        ? 'Response verified'
+        : 'Partial source path'
+  return branch.when ? branch.when.method + ' · ' + label : label
+}
+export const deploymentLabel = (j: Journey, branch: JourneyBranch) => {
+  const deployment = branch.when?.deployment ?? j.deployment
+  return deployment === 'configured'
     ? 'Deployment configured'
-    : j.deployment === 'conflict'
+    : deployment === 'conflict'
       ? 'Deployment conflict'
       : 'Deployment unverified'
+}
 
 export function JourneyFilters({
   all,
@@ -90,24 +97,28 @@ export function JourneyFilters({
         </div>
       )}
       <div className="journey-results" role="group" aria-label="Filter by source evidence">
-        {(['database', 'response', 'partial'] as const).map((key) => (
-          <button
-            key={key}
-            aria-pressed={status === key}
-            className={'result-' + key}
-            title={
-              key === 'database'
-                ? 'Every listed destination is traced through a database operation to its declaration.'
-                : key === 'response'
-                  ? 'A response is verified without a database operation.'
-                  : 'One or more steps need evidence.'
-            }
-            onClick={() => onStatus(status === key ? '' : key)}
-          >
-            <strong>{counts[key]}</strong>
-            {destinations[key]}
-          </button>
-        ))}
+        {(['database', 'response', 'conditional', 'partial'] as const)
+          .filter((key) => key !== 'conditional' || counts.conditional || status === key)
+          .map((key) => (
+            <button
+              key={key}
+              aria-pressed={status === key}
+              className={'result-' + key}
+              title={
+                key === 'database'
+                  ? 'Every listed destination is traced through a database operation to its declaration.'
+                  : key === 'response'
+                    ? 'A response is verified without a database operation.'
+                    : key === 'conditional'
+                      ? 'The HTTP method depends on input. Check each alternative and any unmatched method.'
+                      : 'One or more steps need evidence.'
+              }
+              onClick={() => onStatus(status === key ? '' : key)}
+            >
+              <strong>{counts[key] ?? 0}</strong>
+              {destinations[key]}
+            </button>
+          ))}
       </div>
     </div>
   )
@@ -143,12 +154,14 @@ export function EvidenceSummary({
     { name: 'Proxy or rewrite', step: index('proxy'), optional: true },
     { name: 'Service startup', step: index('service'), optional: true },
     { name: 'Backend handler', step: index('handler') },
-    ...(response
-      ? [{ name: 'Response', step: index('response') }]
-      : [
-          { name: 'Database operation', step: index('sql') },
-          { name: 'Table or view', step: index('table') },
-        ]),
+    ...(b.when?.missingHandler
+      ? []
+      : response
+        ? [{ name: 'Response', step: index('response') }]
+        : [
+            { name: 'Database operation', step: index('sql') },
+            { name: 'Table or view', step: index('table') },
+          ]),
   ]
   return (
     <details className={'source-evidence ' + b.status}>
@@ -156,7 +169,7 @@ export function EvidenceSummary({
         {b.status === 'partial' ? <CircleAlert size={15} /> : <Check size={15} />}
         <span>
           <strong>{statusLabel(b)}</strong>
-          <small>{deploymentLabel(j)}</small>
+          <small>{deploymentLabel(j, b)}</small>
         </span>
         <ChevronRight size={14} />
       </summary>
@@ -187,12 +200,12 @@ export function EvidenceSummary({
             </button>
           )
         })}
-        {j.deploymentNotes.map((note) => (
+        {(b.when?.notes ?? j.deploymentNotes).map((note) => (
           <p key={note}>{note}</p>
         ))}
         {b.status === 'response' && <p>This response has no required database step.</p>}
         <p>Static source evidence. Runtime execution and transaction results are unverified.</p>
-        {j.deployment !== 'configured' && !b.gaps.length && (
+        {(b.when?.deployment ?? j.deployment) !== 'configured' && !b.gaps.length && (
           <button className="text-btn" onClick={attach}>
             <Settings2 size={13} />
             Attach configuration

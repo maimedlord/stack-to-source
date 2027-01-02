@@ -103,11 +103,16 @@ When the analyzer detects multiple origins, the selector lists the ones it found
 
 | Filter | What it counts |
 | --- | --- |
-| **To table** | A request with a traced operation and table or view, with no gaps in any reported destination. |
-| **Response** | A request traced to a result such as returned data, file metadata or an in-memory update, with no database operation or gaps. |
-| **Partial** | A request with missing or conflicting evidence in at least one destination. Open it for details. |
+| **To table** | A request with a known method, a traced database operation and a table or view. Every reported destination has evidence. |
+| **Response** | A request traced to returned data, a computed result, file metadata or an in-memory update. No database step is required. |
+| **Conditional** | The HTTP method depends on input. At least one method has a traced destination. Each alternative has a traced destination or an explicit absence of a matching handler in the analyzed source. |
+| **Partial** | A request that still needs evidence. Examples include an unknown method, competing routes or a gap inside a matched handler. |
 
 Each row represents a logical request at a call site. Multiple controls can use the same endpoint. A conditional URL can produce more than one row when both alternatives are known. A retry within the same helper and multiple SQL operations behind one request do not increase the request count. Choose a destination to inspect each operation independently. A complete branch can appear inside a request that also has an incomplete branch.
+
+**Conditional methods** appear as a single request, such as `POST/GET /reports`. In a helper using `body ? "POST" : "GET"`, a JSON object selects POST and `null` selects GET. Choose a method to see its condition, references and destinations. If only POST has a handler, GET stays visibly unmatched and the request counts once under **Conditional**. The analyzer does not infer a runtime status code. If a method is unknown, neither route is found or a matched route needs more evidence, the request stays **Partial**.
+
+**Computed response** appears under **Response**. Follow the calls to the returned value, then open the response step to inspect the supporting calculations. Long lists of references are grouped by file. The Python analyzer can follow function-local imports, cached helpers, generated collections, validation branches, dictionary merges and selected NumPy and SciPy operations. It checks source without running Python. Unresolved calls, unsupported effects, cycles and traversal limits leave the calculation open for review.
 
 ### What the analyzer follows
 
@@ -143,6 +148,8 @@ npm start -- --port 4174 --repo ./examples/marketplace/api \
 ```
 
 Open [the map on port 4174](http://127.0.0.1:4174/). Replace the example paths with your own. Repeat `--config` as needed. Paths must be readable from the operating system running the viewer. In WSL, use Linux paths inside that distribution or select an accessible folder through your Windows browser. Reload the page to rescan files supplied at launch.
+
+On Linux and WSL, a second viewer started with `--repo` from the same checkout appears under **Running locally** in **Switch project** and **Open repository**. Select its name to open the map in a new tab. This works even when the browser’s folder picker cannot reach the Linux path. The list uses this checkout’s live process records and shows only project names and loopback ports. If the server stops, start it again with its original arguments.
 
 **Private code** — The viewer listens on `127.0.0.1`. The server takes file paths from its launch arguments. Other processes on your computer can read a project served this way while the viewer runs. Keep the port local and stop the viewer when you finish. The browser picker is a good choice when you want the selected files to stay in the tab.
 

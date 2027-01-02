@@ -38,7 +38,16 @@ import { AppearanceProvider } from './ui/AppearanceProvider'
 import { usePlayback } from './ui/Playback'
 import { Stage, type MapApi } from './map/Stage'
 import { Rail, type Side } from './ui/Rail'
-import { Dialog, Help, OpenDialog, Finder, CreateLink, CreatePath, EditService } from './ui/Dialogs'
+import {
+  Dialog,
+  Help,
+  OpenDialog,
+  RunningProjects,
+  Finder,
+  CreateLink,
+  CreatePath,
+  EditService,
+} from './ui/Dialogs'
 import { SourceViewer, type SourceTarget } from './ui/Source'
 import './style.css'
 import './map/map.css'
@@ -160,6 +169,7 @@ function TopBar({
                 {c.active && <Check size={15} />}
               </button>
             ))}
+            <RunningProjects menu />
             <hr />
             <button
               onClick={() => {

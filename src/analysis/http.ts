@@ -40,6 +40,8 @@ export type Client = {
   site?: import('../model').Site
   reason?: string
   unresolvedMethodOnly?: boolean
+  methods?: import('./expressions').MethodChoice[]
+  condition?: string
   fixture?: { path: string; app: string }
 }
 export type Endpoint = {

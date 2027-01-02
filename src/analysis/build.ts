@@ -593,9 +593,9 @@ export function buildModel(request: BuildRequest): Model {
         const child = python && b.name !== '*' ? locate(b.name) : undefined
         if (child) {
           link(file, items.get(fileID(child)), 'imports', 'imports', path, imp.line)
-          bindings.set(b.local, { target: child, name: '*', line: imp.line })
+          source.bindImport(b.local, { target: child, name: '*', line: imp.line })
         } else if (target)
-          bindings.set(b.local, { target, name: b.name, line: imp.line, common: imp.common })
+          source.bindImport(b.local, { target, name: b.name, line: imp.line, common: imp.common })
       }
     }
     for (const trig of facts.triggers) {
@@ -866,6 +866,7 @@ export function buildModel(request: BuildRequest): Model {
     addresses,
     apps,
     sources,
+    wiring.mounts,
     (client, endpoint, label, refs) => {
       link(
         client.from,

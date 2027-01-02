@@ -73,6 +73,69 @@ function Heading({ title, desc, close }: Close & { title: string; desc: string }
     </div>
   )
 }
+type Viewer = { title: string; port: number }
+
+export function RunningProjects({ menu = false }: { menu?: boolean }) {
+  const [projects, setProjects] = useState<Viewer[]>([])
+  useEffect(() => {
+    if (import.meta.env.DEV) return
+    const controller = new AbortController()
+    fetch('/api/viewers', {
+      signal: controller.signal,
+      headers: { 'X-Stack-To-Source-Local': '1' },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const viewers = await res.json()
+        if (!controller.signal.aborted && Array.isArray(viewers))
+          setProjects(
+            viewers.filter(
+              (v) =>
+                typeof v?.title === 'string' &&
+                v.title &&
+                Number.isInteger(v.port) &&
+                v.port >= 1024 &&
+                v.port <= 65535 &&
+                v.port !== Number(location.port),
+            ),
+          )
+      })
+      .catch(() => {
+        /* Older and static viewers still support folder selection. */
+      })
+    return () => controller.abort()
+  }, [])
+  if (!projects.length) return null
+  return (
+    <>
+      <div className="section-label">Running locally</div>
+      {projects.map(({ port, title }) => (
+        <a
+          key={port}
+          className={menu ? 'viewer' : 'choice compact viewer'}
+          href={'http://127.0.0.1:' + port + '/'}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={title + ' · Port ' + port + ' · Opens in a new tab'}
+        >
+          <Server size={menu ? 14 : 19} />
+          {menu ? (
+            <span>
+              {title} · {port}
+            </span>
+          ) : (
+            <span>
+              <b>{title}</b>
+              <small>Port {port} · Opens in a new tab</small>
+            </span>
+          )}
+          <ArrowUpRight size={15} />
+        </a>
+      ))}
+    </>
+  )
+}
 export function OpenDialog({
   close,
   folder,
@@ -121,6 +184,7 @@ export function OpenDialog({
             <ChevronRight size={16} />
           </button>
         )}
+        <RunningProjects />
         <div className="section-label">Explore an example</div>
         <button className="choice compact" onClick={demo}>
           <GitBranch size={19} />
@@ -533,6 +597,11 @@ export function Help({ close, model }: Close & { model: Model }) {
           Open a request in <b>Request journeys</b> to follow its route. Choose a destination, then
           select a step to see the lines that support it. A partial journey lists missing or ambiguous
           evidence. The map uses files and records no live traffic.
+        </p>
+        <p>
+          For a <b>Conditional</b> request, choose a method to see which inputs select it and whether a
+          handler matches. For a <b>Computed response</b>, open the final step to inspect the
+          calculations and their source files.
         </p>
         <p>
           Choose <b>Start journey</b> to step through the request yourself or <b>Play journey</b> to

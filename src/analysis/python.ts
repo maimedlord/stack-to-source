@@ -237,13 +237,19 @@ export function pythonCalls(files: Sources, mounts: MountCall[]) {
           : undefined
       const from = f.context(node)
       const [base, member] = name.split('.')
-      const binding = f.bindings.get(base)
+      const imported = f.pythonImport(base, from, node.from)
+      if (imported === null) continue
+      const binding = imported?.binding
       if (member && binding?.name !== '*') {
         pending.push({ file: f, node, from, name, thread })
         continue
       }
       if (parameters.get(from.id)?.includes(base)) continue
-      const definition = resolveSymbol(files, f, name)
+      const definition = binding
+        ? resolveSymbol(files, f, name, binding)
+        : !imported
+          ? f.symbol(name)
+          : undefined
       if (!definition) continue
       const constructor = definition.symbolType === 'class'
       const target = constructor ? method(definition, '__init__') : definition

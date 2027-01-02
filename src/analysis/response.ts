@@ -1,5 +1,8 @@
 import type { Item, Link, Model, Proof } from '../model'
 import type { Sources } from './source'
+import { computedResponse, explicitResult, routeDecorator } from './computed'
+import { registrationCallback } from './injection'
+import type { MountCall } from './wiring'
 
 // Terminal proof is opt-in. An unresolved call is a gap, even if the handler
 // returns JSON. Only simple data responses and explicit file metadata qualify.
@@ -8,16 +11,32 @@ export function responseProof(
   sources: Sources,
   children: Map<string, Link[]>,
   handler: Item,
+  mounts: MountCall[] = [],
 ) {
   const active = new Set<string>()
   const refs: Proof[] = []
   let files = false
+  let usesDefault = false
   function inspect(item: Item): boolean {
     if (active.has(item.id) || active.size >= 5 || !item.file?.endsWith('.py') || !item.span)
       return false
     active.add(item.id)
     const f = sources.get(item.file)!
     const span = item.span
+    const fn = f
+      .all('FunctionDefinition')
+      .find(
+        (n) =>
+          f.read(n.getChild('VariableName')) === item.name &&
+          f.line(n.parent?.name === 'DecoratedStatement' ? n.parent : n) === span.start,
+      )
+    const body = fn?.getChild('Body')
+    if (!fn || !body || !explicitResult(body)) return false
+    if (
+      fn.parent?.name === 'DecoratedStatement' &&
+      fn.parent.getChildren('Decorator').some((d) => item !== handler || !routeDecorator(f, d))
+    )
+      return false
     const returns = f.all('ReturnStatement').filter((n) => f.context(n).id === item.id)
     if (!returns.length) return false
     const lines = f.text
@@ -44,8 +63,38 @@ export function responseProof(
         continue
       }
       if (/^(?:hashlib\.)?sha(?:256|512)(?:\([\w.]+\(\)\)\.hexdigest)?$/.test(name)) continue
-      if (/^(?:len|sorted|list|tuple|str|int|bool|float|range|abs|round|time|time\.time)$/.test(name))
+      if (/^(?:len|sorted|list|tuple|str|int|bool|float|range|abs|round)$/.test(name)) {
+        if (
+          f.pythonImport(name, item, n.from) !== undefined ||
+          fn
+            .getChild('ParamList')
+            ?.getChildren('VariableName')
+            .some((p) => f.read(p) === name) ||
+          f
+            .all('AssignStatement')
+            .some(
+              (a) =>
+                f.read(a.firstChild) === name &&
+                (a.parent?.name === 'Script' || f.context(a).id === item.id),
+            )
+        )
+          return false
         continue
+      }
+      const callback = registrationCallback(sources, mounts, f, n)
+      if (callback) {
+        const calculation = computedResponse(model, sources, children, callback.target)
+        if (!calculation) return false
+        usesDefault ||= callback.usesDefault
+        refs.push(...callback.refs, ...calculation.refs)
+        continue
+      }
+      if (name === 'time' || name === 'time.time') {
+        const imp = f.pythonImport('time', item, n.from)
+        if (imp?.spec !== 'time' || imp.binding || imp.name !== (name === 'time' ? 'time' : '*'))
+          return false
+        continue
+      }
       if (/^[A-Z_][A-Z_\d]*\.(?:items|keys|values|get)$/.test(name)) {
         const declaration = f
           .all('AssignStatement')
@@ -95,7 +144,7 @@ export function responseProof(
   }
   if (!inspect(handler)) return
   const last = refs.pop()!
-  return { label: files ? 'File metadata' : 'Data response', refs: [last, ...refs] }
+  return { label: files ? 'File metadata' : 'Data response', refs: [last, ...refs], usesDefault }
 }
 
 // A write to a verified instance dictionary is a real destination. No claims
