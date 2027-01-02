@@ -1,3 +1,5 @@
+import type { MountCall } from './wiring'
+import { computedResponse } from './computed'
 import { methodChecks } from './method'
 import { contextActions } from './context'
 import { responseProof, memoryProof, reviewResponse } from './response'
@@ -170,7 +172,13 @@ function browserSteps(
       from.name,
       req.dynamic
         ? client.reason || 'The URL or method depends on runtime values.'
-        : from.name + ' sends ' + req.method + ' ' + req.url + '.',
+        : (client.condition ? 'When ' + client.condition + ', ' : '') +
+            from.name +
+            ' sends ' +
+            req.method +
+            ' ' +
+            req.url +
+            '.',
       proof(path, req.line, 'Request site'),
       more,
     ),
@@ -355,6 +363,7 @@ export function inferJourneys(
   addresses: { owner: string; file: string; line: number }[],
   apps: Applications,
   sources: Sources,
+  mounts: MountCall[],
   onMatch: OnMatch,
 ) {
   const guard = methodChecks(sources)
@@ -420,9 +429,54 @@ export function inferJourneys(
     new Set(events.keys()),
     contexts,
   ).entries()) {
+    if (!client.methods) {
+      const journey = traceRequest(client, clientIndex)
+      if (journey) journeys.push(journey)
+      continue
+    }
+    // Run the same route, deployment and SQL checks for each possible
+    // method, then group the results back under the single browser action.
+    const variants = client.methods
+      .map(({ method, condition, proof }) =>
+        traceRequest(
+          {
+            ...client,
+            methods: undefined,
+            condition,
+            reason: undefined,
+            unresolvedMethodOnly: false,
+            req: { ...client.req, method, dynamic: false },
+            support: [...proof, ...(client.support || [])],
+          },
+          clientIndex,
+        ),
+      )
+      .filter((j): j is Journey => !!j)
+    if (variants.length !== client.methods.length) continue
+    const method = variants.map((v) => v.method).join('/')
+    const first = variants[0]
+    const branches = variants.flatMap((v) => v.branches)
+    branches.sort((a, b) => Number(a.status === 'partial') - Number(b.status === 'partial'))
+    journeys.push({
+      ...first,
+      method,
+      name: method + ' ' + first.url,
+      matched: variants.some((v) => v.matched),
+      deployment: variants.some((v) => v.deployment === 'conflict')
+        ? 'conflict'
+        : variants.every((v) => v.deployment === 'configured')
+          ? 'configured'
+          : 'unverified',
+      deploymentNotes: [...new Set(variants.flatMap((v) => v.deploymentNotes))],
+      branches,
+    })
+  }
+  return journeys.sort((a, b) => Number(b.matched) - Number(a.matched))
+
+  function traceRequest(client: Client, clientIndex: number): Journey | undefined {
     const { req, path } = client
     const target = requestTarget(req.url)
-    if (!target) continue
+    if (!target) return
     const { method } = req
     const name = method + ' ' + target.path
     const site = client.site || { file: path, line: req.line }
@@ -478,12 +532,14 @@ export function inferJourneys(
       gaps,
       review,
       endpoint,
+      missingHandler = false,
     } = req.dynamic
       ? {
           hops: [],
           gaps: [client.reason || 'The client method or path is dynamic. No handler was assumed.'],
           review: byPath,
           endpoint: undefined,
+          missingHandler: false,
         }
       : deployments.resolve(model, proxy, routes(method), target.port, apps.project(site.file))
     if (capped) {
@@ -496,7 +552,7 @@ export function inferJourneys(
         truncated = true
       }
       if (endpoint) onMatch(client, endpoint, name, [])
-      continue
+      return
     }
     let hops = browserSteps(client, model, events, parents).concat(deployment)
     const hasService = deployment.some((h) => h.kind === 'service')
@@ -541,7 +597,6 @@ export function inferJourneys(
       dynamicRequest: !!req.dynamic,
       branches: [],
     }
-    journeys.push(journey)
     if (endpoint) {
       const server = serverSteps(endpoint, hasService)
       hops = hops.concat(server)
@@ -571,8 +626,25 @@ export function inferJourneys(
     } else {
       journey.branches.push({ status: 'partial', name: 'Unresolved route', hops, gaps, review })
     }
+    if (client.condition) {
+      const unmatched = missingHandler && !conflict && gaps.length === 1
+      for (const branch of journey.branches) {
+        branch.when = {
+          method,
+          condition: client.condition,
+          missingHandler: unmatched,
+          deployment: journey.deployment,
+          notes: deploymentNotes,
+        }
+        branch.name = method + ' · ' + (unmatched ? 'No matching handler' : branch.name)
+        if (unmatched)
+          branch.gaps = [
+            'No matching ' + method + ' handler was found in the analyzed source for ' + proxy.url + '.',
+          ]
+      }
+    }
+    return journey
   }
-  return journeys.sort((a, b) => Number(b.matched) - Number(a.matched))
 
   // Keep each call chain independent. Never imply that sibling functions
   // invoke each other, even if the source happens to mention them in order.
@@ -760,7 +832,7 @@ export function inferJourneys(
         hops: memory,
       })
     if (!branches.length && !hasTargets) {
-      const terminal = responseProof(model, sources, children, model.items.get(root)!)
+      const terminal = responseProof(model, sources, children, model.items.get(root)!, mounts)
       if (terminal)
         branches.push({
           name: terminal.label,
@@ -771,12 +843,37 @@ export function inferJourneys(
               'response',
               root,
               terminal.label,
-              'The handler returns a response from the cited data or file metadata.',
+              'The handler returns a response from the cited data or file metadata.' +
+                (terminal.usesDefault
+                  ? ' This path uses a callback supplied by the application factory’s default. A different caller may override it.'
+                  : ''),
               terminal.refs[0],
               terminal.refs.slice(1),
             ),
           ),
         })
+    }
+    if (!branches.length && !hasTargets) {
+      const computation = computedResponse(model, sources, children, model.items.get(root)!)
+      if (computation) {
+        const { trail, refs, detail } = computation
+        branches.push({
+          name: 'Computed response',
+          status: notes.length ? 'partial' : 'response',
+          gaps: notes,
+          hops: base.concat(
+            trail.map((l) => called(model, l)),
+            step(
+              'response',
+              trail.at(-1)?.to ?? root,
+              'Computed response',
+              detail,
+              refs[0],
+              refs.slice(1),
+            ),
+          ),
+        })
+      }
     }
     if (!branches.length) {
       const handler = model.items.get(root)!

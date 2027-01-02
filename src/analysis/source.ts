@@ -36,6 +36,10 @@ export class SourceFile {
   readonly file: Item
   readonly bindings = new Map<string, Binding>()
   readonly reexports = new Map<string, Binding>()
+  private pythonImports = new Map<
+    string,
+    { spec: string; line: number; name: string; binding?: Binding }[]
+  >()
   readonly nodes = new Map<string, SyntaxNode[]>()
   constructor(
     model: Model,
@@ -45,9 +49,17 @@ export class SourceFile {
   ) {
     this.text = model.files.get(path)!
     this.file = model.items.get(fileID(path))!
+    if (this.file.lang === 'Python')
+      for (const { spec, bindings, line } of facts.imports) {
+        for (const { name, local } of bindings) {
+          if (!this.pythonImports.has(local)) this.pythonImports.set(local, [])
+          this.pythonImports.get(local)!.push({ spec, name, line })
+        }
+      }
     const keep = new Set([
       'CallExpression',
       'AssignStatement',
+      'ImportStatement',
       'AssignmentExpression',
       'VariableDeclaration',
       'FunctionDefinition',
@@ -73,6 +85,68 @@ export class SourceFile {
         this.nodes.get(ref.name)!.push(ref.node)
       },
     })
+  }
+  bindImport(local: string, binding: Binding) {
+    this.bindings.set(local, binding)
+    const entry = this.pythonImports.get(local)?.find((i) => i.line === binding.line)
+    if (entry) entry.binding = binding
+  }
+  // Resolve imports where the reference occurs. A function may reuse an
+  // alias from a sibling, and each arm of an if can import its own helper.
+  pythonImport(local: string, scope: Item, position: number) {
+    const candidates = this.pythonImports.get(local)
+    if (!candidates) return
+    let depth = -1
+    const nearest: typeof candidates = []
+    for (const entry of candidates) {
+      const owner = this.owner(entry.line)
+      if (
+        owner !== this.file &&
+        owner !== scope &&
+        (!owner.span ||
+          owner.symbolType === 'class' ||
+          !scope.span ||
+          owner.span.start > scope.span.start ||
+          owner.span.end < scope.span.end)
+      )
+        continue
+      const level = owner === this.file ? 0 : owner.span!.start
+      if (level < depth) continue
+      if (level > depth) nearest.length = 0
+      nearest.push(entry)
+      depth = level
+    }
+    const first = nearest[0]
+    if (!first) return
+    const line = this.facts.lineAt(position)
+    const preceding = nearest.findLast((i) => i.line <= line)
+    // Repeated imports (including alternative package paths) can point
+    // to the exact same declaration. Prefer a citation before the call.
+    if (
+      nearest.every((i) =>
+        i.binding && first.binding
+          ? i.binding.target === first.binding.target && i.binding.name === first.binding.name
+          : i.spec === first.spec && i.name === first.name,
+      )
+    ) {
+      if (!preceding && this.owner(first.line) === scope && scope !== this.file) return null
+      return preceding ?? first
+    }
+    // Different targets require a directly enclosing branch. A call after
+    // the branches join has no unique binding and must stay unresolved.
+    if (!preceding) return null
+    const stmt = this.all('ImportStatement').find((n) => this.line(n) === preceding.line)
+    const block = stmt?.parent
+    if (
+      stmt &&
+      block?.name === 'Body' &&
+      block.parent?.name !== 'FunctionDefinition' &&
+      stmt.from <= position &&
+      position < block.to &&
+      block.from <= position
+    )
+      return preceding
+    return null
   }
   all(name: string) {
     return this.nodes.get(name) || []
@@ -154,10 +228,10 @@ export class SourceFile {
   }
 }
 export type Sources = Map<string, SourceFile>
-export function resolveSymbol(files: Sources, f: SourceFile, name: string) {
+export function resolveSymbol(files: Sources, f: SourceFile, name: string, binding?: Binding) {
   const [base, member, extra] = name.split('.')
   if (extra) return
-  const imp = f.bindings.get(base)
+  const imp = binding ?? f.bindings.get(base)
   if (!imp) return member ? undefined : f.symbol(base)
   const target = files.get(imp.target)
   if (!target) return

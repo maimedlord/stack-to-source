@@ -6,7 +6,7 @@ import type { SyntaxNode } from '@lezer/common'
 import type { Item, Link, Proof, Origin } from '../model'
 import type { Client } from './http'
 import { requestTarget } from './http'
-import { Expressions, parameters, type Call, type FunctionSite } from './expressions'
+import { Expressions, httpVerb, parameters, type Call, type FunctionSite } from './expressions'
 import {
   argsOf,
   enclosing,
@@ -428,8 +428,9 @@ export function browserClients(
       const expr = new Expressions(files, fns)
       const env = expr.apply(chain)
       const path = expr.path({ file: f, node: url, env }, choices)
-      const verb = isFetch && args[1] ? expr.method({ file: f, node: args[1], env }) : method
-      const valid = verb && /^(?:GET|PUT|POST|PATCH|DELETE|OPTIONS|HEAD)$/.test(verb)
+      const resolved = isFetch && args[1] ? expr.method({ file: f, node: args[1], env }) : method
+      const verb = typeof resolved === 'string' ? resolved : undefined
+      const valid = httpVerb(verb)
       const site = chain[0] || transport
       const caller = site.owner
       const deps = fns.get(caller.id)?.params.filter((p) => /^[\w$]+$/.test(p.name)) || []
@@ -567,6 +568,10 @@ export function browserClients(
         expr.fork ||
         expr.skipped ||
         (!chain.length && dependent && !!original?.req.dynamic && /\{[\w$]+\}/.test(value))
+      // Do not cross-product independent method and URL branches. Their
+      // predicates can be correlated, so invented combinations are unsafe.
+      const methods =
+        !unresolvedPath && !choices.length && Array.isArray(resolved) ? resolved : undefined
       const unresolved = unresolvedPath || !valid
       if (!unresolvedPath && !valid)
         reason =
@@ -589,6 +594,7 @@ export function browserClients(
         via,
         trigger,
         reason,
+        methods,
         unresolvedMethodOnly: !unresolvedPath && !valid,
         support: expr.refs,
         offset: site.node.from,
@@ -603,7 +609,7 @@ export function browserClients(
           update.site?.file,
           update.offset,
           update.from.id,
-          update.req.method,
+          update.methods?.map((m) => m.method).join('/') || update.req.method,
           update.req.url,
         ].join(' ')
         const existing = requests.get(key)

@@ -13,7 +13,39 @@ export type Call = {
 }
 export type Expr = { file: SourceFile; node: SyntaxNode; env: Env }
 export type Env = Map<string, Expr | undefined>
-type Value = { text?: string; defined?: boolean; truth?: boolean }
+export type MethodChoice = { method: string; condition: string; proof: Proof[] }
+type Method = string | MethodChoice[] | undefined
+type Value = { text?: string; defined?: boolean; truth?: boolean; methods?: MethodChoice[] }
+
+export const httpVerb = (value?: string) =>
+  !!value && /^(?:GET|PUT|POST|PATCH|DELETE|OPTIONS|HEAD)$/.test(value)
+
+// Preserve both arms only if the choice is exhaustive. The expressions
+// can flow through defaults, const bindings and request-option spreads.
+function methodChoice(
+  file: SourceFile,
+  test: SyntaxNode,
+  yes: SyntaxNode,
+  no: SyntaxNode,
+  left: Method,
+  right: Method,
+): Method {
+  if (typeof left !== 'string' || typeof right !== 'string') return
+  const a = left.toUpperCase(),
+    b = right.toUpperCase()
+  if (!httpVerb(a) || !httpVerb(b)) return
+  if (a === b) return a
+  const text = file.read(test)
+  const subject = text.length <= 40 && simple(text) ? text : 'the condition'
+  return [a, b].map((method, i) => ({
+    method,
+    condition: subject + (i === 0 ? ' is truthy' : ' is falsy'),
+    proof: [
+      file.proof(test, 'HTTP method condition'),
+      file.proof(i === 0 ? yes : no, method + ' alternative'),
+    ],
+  }))
+}
 const missing: Value = { defined: false, truth: false }
 const str = (text: string): Value => ({ text, defined: true, truth: !!text })
 const simple = (v: string) => /^[\w$]+(?:\??\.[\w$]+)*$/.test(v)
@@ -84,6 +116,21 @@ export class Expressions {
     for (const c of chain) env = bind(c.target, argsOf(c.node), c.file, env)
     return env
   }
+  // Attach references from either arm only to its own method. In
+  // particular, a POST options object cannot be proof for a fallback GET.
+  private alternatives(e: Expr, evaluate: (node: SyntaxNode) => Method): Method {
+    const [test, , yes, , no] = children(e.node)
+    const start = this.refs.length
+    const left = evaluate(yes)
+    const split = this.refs.length
+    const right = evaluate(no)
+    const pair = methodChoice(e.file, test, yes, no, left, right)
+    if (Array.isArray(pair)) {
+      pair[1].proof.push(...this.refs.splice(split))
+      pair[0].proof.push(...this.refs.splice(start))
+    }
+    return pair
+  }
   private variable(e: Expr): Expr | undefined | null {
     const { file: f, node: n, env } = e
     const key = f.read(n)
@@ -128,7 +175,14 @@ export class Expressions {
       }
     }
     if (!value) return null
-    this.refs.push(f.proof(value, 'Constant binding'))
+    this.refs.push(
+      f.proof(
+        value,
+        value.name === 'CallExpression' && f.read(value.firstChild) === 'JSON.parse'
+          ? 'Parsed JSON input'
+          : 'Constant binding',
+      ),
+    )
     return { file: f, node: value, env }
   }
   private condition(e: Expr, depth: number): boolean | undefined {
@@ -206,10 +260,17 @@ export class Expressions {
         if (['null', 'undefined', 'false', "''", '""'].includes(f.read(pick))) this.skipped = true
         return get(pick)
       }
-      const yes = get(b),
-        no = get(c)
+      const values: Value[] = []
+      const methods = this.alternatives(e, (node) => {
+        const value = get(node)
+        values.push(value)
+        return value.text
+      })
+      const [yes, no] = values
       if (yes.text !== undefined && yes.text === no.text) return yes
+      if (typeof methods === 'string') return str(methods)
       return {
+        methods: Array.isArray(methods) ? methods : undefined,
         truth: yes.truth === no.truth ? yes.truth : undefined,
         defined: yes.defined === no.defined ? yes.defined : undefined,
       }
@@ -318,6 +379,20 @@ export class Expressions {
     if (!fn) return
     const block = fn.node.getChild('Block')
     const returns = block?.getChildren('ReturnStatement') || []
+    if (
+      block &&
+      fn.file
+        .all('ReturnStatement')
+        .some(
+          (r) =>
+            r.from > block.from &&
+            r.to < block.to &&
+            r.from !== returns[0]?.from &&
+            enclosing(r, 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunction')?.from ===
+              fn.node.from,
+        )
+    )
+      return
     const value = block
       ? returns.length === 1
         ? returns[0].firstChild?.nextSibling
@@ -332,8 +407,8 @@ export class Expressions {
   }
   // Only the outer request defaults to GET. Spreading an object without
   // a method preserves the value (including an unknown one) to its left.
-  private options(e: Expr, depth: number, prior: string | undefined): string | undefined {
-    if (depth > 16) return
+  private options(e: Expr, depth: number, prior: Method): Method {
+    if (depth > 16 || ++this.work > 320) return
     const { file: f, node: n } = e
     if (n.name === 'VariableName') {
       const v = this.variable(e)
@@ -343,7 +418,9 @@ export class Expressions {
       const [cond, , yes, , no] = children(n)
       if (!cond || !yes || !no) return
       const choice = this.condition({ ...e, node: cond }, depth + 1)
-      if (choice === undefined) return
+      if (choice === undefined) {
+        return this.alternatives(e, (node) => this.options({ ...e, node }, depth + 1, prior))
+      }
       this.refs.push(f.proof(cond, 'Request options condition'))
       return this.options({ ...e, node: choice ? yes : no }, depth + 1, prior)
     }
@@ -368,20 +445,29 @@ export class Expressions {
       const value = p.lastChild!
       this.refs.push(f.proof(p, 'HTTP method'))
       if (value.name === 'PropertyDefinition') {
-        const bound = e.env.get('method')
-        method = bound ? this.value(bound).text : undefined
+        const bound = e.env.has('method') ? e.env.get('method') : this.variable({ ...e, node: value })
+        const result = bound && this.value(bound)
+        method = result?.text ?? result?.methods
         if (bound) this.refs.push(bound.file.proof(bound.node, 'Method argument or default'))
       } else if (value.name === 'CallExpression') {
         const result = this.helper({ ...e, node: value })
         if (!result) return
+        if (result.node.name === 'ConditionalExpression') {
+          const choice = this.value(result)
+          method = choice.text ?? choice.methods
+          continue
+        }
         const normalized = result.file
           .read(result.node)
           .match(/^\(?\s*(\w+)\??\.method\s*(?:\?\?|\|\|)\s*["']GET["']\s*\)?(?:\.toUpperCase\(\))?$/)
         if (!normalized || !result.env.has(normalized[1])) return
         const options = result.env.get(normalized[1])
         method = options ? this.options(options, depth + 1, 'GET') : 'GET'
-      } else method = this.value({ ...e, node: value }).text
+      } else {
+        const result = this.value({ ...e, node: value })
+        method = result.text ?? result.methods
+      }
     }
-    return method?.toUpperCase()
+    return typeof method === 'string' ? method.toUpperCase() : method
   }
 }

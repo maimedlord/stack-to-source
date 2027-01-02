@@ -360,3 +360,135 @@ test('a Flask write restricted to POST stays off the GET journey', async ({ page
   await page.locator('.hop-button').last().click()
   await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE entries')
 })
+
+test('conditional requests switch method, evidence, destinations and copy text together', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('dispatch')
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'web.jsx'),
+    `function load(path, payload, method=payload ? "POST" : "GET") {
+    return fetch('/'+path, {method,body:payload})
+  }
+  function Page(){ return <button onClick={()=>{
+    const parsed=JSON.parse(text)
+    load('queue',parsed)
+  }}>Send</button> }`,
+  )
+  await writeFile(
+    join(dir, 'app.py'),
+    `@app.post("/queue")
+def dispatch():
+    db.execute("SELECT * FROM queue")
+    return db.execute("INSERT INTO events VALUES (1)")`,
+  )
+  await writeFile(join(dir, 'schema.sql'), 'CREATE TABLE queue(id int);\nCREATE TABLE events(id int);')
+  await page
+    .context()
+    .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:47173' })
+  await start(page)
+  await page.getByLabel('Select repository folder').setInputFiles(dir)
+  await expect(page.locator('.project-btn strong')).toHaveText('dispatch')
+  await expect(page.locator('.result-database strong')).toHaveText('0')
+  await expect(page.locator('.result-conditional strong')).toHaveText('1')
+  for (const width of [900, 1120, 1366]) {
+    await page.setViewportSize({ width, height: 768 })
+    const filters = page.locator('.journey-results button')
+    await expect(filters).toHaveCount(4)
+    expect(
+      await filters.evaluateAll((buttons) => buttons.every((b) => b.scrollWidth <= b.clientWidth + 1)),
+    ).toBe(true)
+  }
+  await expect(page.locator('.result-partial strong')).toHaveText('0')
+  await page.locator('.result-conditional').click()
+  await expect(page.locator('.journey-link')).toHaveCount(1)
+  await button(page, 'POST/GET /queue').click()
+  const methods = page.getByRole('group', { name: 'Conditional HTTP method' })
+  const positive = methods.getByRole('button', { name: /POST.*truthy/ })
+  const negative = methods.getByRole('button', { name: /GET.*falsy/ })
+  await expect(positive).toHaveAttribute('aria-pressed', 'true')
+  await expect(positive).toContainText('2 table paths')
+  await expect(negative).toContainText('No handler')
+  await expect(page.locator('.source-evidence')).toContainText('POST · Source complete')
+  const destination = page.getByLabel('Journey destination')
+  await expect(destination.locator('option')).toHaveCount(3)
+  await destination.selectOption('1')
+  await page.locator('.hop.table .hop-button').click()
+  await expect(page.locator('.mini-line.highlight-line')).toContainText('CREATE TABLE events')
+  await negative.click()
+  await expect(destination).toHaveValue('2')
+  await expect(page.locator('.journey-head .method')).toHaveText('GET')
+  await expect(page.locator('.source-evidence')).toContainText('GET · No matching handler')
+  await expect(page.locator('.journey-gaps')).toContainText('No matching GET handler')
+  await expect(page.locator('.hop.table,.hop.sql,.hop.handler')).toHaveCount(0)
+  await expect(page.locator('.journey-summary')).toContainText('Request only')
+  await page.locator('.hop.request .hop-button').click()
+  await expect(page.locator('.hop-proof')).toContainText('payload is falsy')
+  await button(page, 'Read HTTP method condition in web.jsx at line 1').click()
+  await expect(page.locator('.reader-line.hot')).toContainText('payload ? "POST" : "GET"')
+  await page.keyboard.press('Escape')
+  await button(page, 'Copy journey references').click()
+  const report = await page.evaluate(() => navigator.clipboard.readText())
+  expect(report).toContain('Selected when payload is falsy')
+  expect(report).toContain('No matching GET handler')
+  expect(report).not.toContain('schema.sql')
+  await positive.click()
+  await expect(page.locator('.journey-gaps')).toHaveCount(0)
+  await expect(page.locator('.hop.table')).toHaveCount(1)
+  await button(page, 'Back to explorer').click()
+  await expect(page.locator('.result-conditional')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('computed responses reveal the returned value and grouped supporting evidence', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('estimate')
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'web.jsx'),
+    `function Screen(){ return <button onClick={()=>fetch('/forecast')}>Forecast</button> }`,
+  )
+  await writeFile(
+    join(dir, 'app.py'),
+    `@app.get('/forecast')
+def forecast():
+    from analytics import evaluate
+    return evaluate(7)`,
+  )
+  await writeFile(
+    join(dir, 'analytics.py'),
+    `import numpy as np
+def evaluate(n):
+    if n < 0:
+        raise ValueError("Negative size")
+    return totals(n) | {"size":n}
+
+def totals(n):
+    return {"total":float(np.sum(items(n)))}
+
+def items(n):
+    return [scale(i) for i in range(n)]
+
+def scale(value):
+    return normalize(value) * 2
+
+def normalize(value):
+    if value < 0:
+        raise ValueError("Negative value")
+    return value + 1`,
+  )
+  await start(page)
+  await page.getByLabel('Select repository folder').setInputFiles(dir)
+  await button(page, 'GET /forecast').click()
+  await expect(page.locator('.one-branch')).toContainText('Computed response')
+  await expect(page.locator('.source-evidence')).toContainText('Response verified')
+  await expect(page.locator('.hop.call')).toHaveCount(2)
+  await expect(page.locator('.hop.sql,.hop.table,.journey-gaps')).toHaveCount(0)
+  await page.locator('.hop.response .hop-button').click()
+  await expect(page.locator('.mini-line.highlight-line')).toContainText('return {"total"')
+  await expect(page.locator('.hop-proof')).toContainText('computed in memory')
+  await page.locator('.proof-file summary').filter({ hasText: 'analytics.py' }).click()
+  await button(page, 'Read Return from items in analytics.py at line 11').click()
+  await expect(page.locator('.reader-line.hot')).toContainText('range(n)')
+})
