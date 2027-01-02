@@ -1,3 +1,4 @@
+import type { Snapshot } from '../github/shared'
 import type { Assessment, Monitor, Survey } from './planning'
 import type { Category, EngineOptions, NodeType } from './options'
 import type { Journey, JourneyStatus, Origin, Relation, Role, SymbolType } from '../model'
@@ -11,6 +12,7 @@ export type EngineRequest = {
   options: EngineOptions
   handle?: FolderHandle
   repositoryId?: string
+  snapshot?: Snapshot
   custom?: boolean
   restart?: boolean
 }

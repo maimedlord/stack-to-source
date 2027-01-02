@@ -72,7 +72,8 @@ export class EngineClient {
     this.remembered = !!saved
     this.custom = !!(this.config.custom || this.config.restart || saved)
     const { key, status } = await post<{ key: string; status: Status }>('open', {
-      mode: handle ? 'picker' : 'local',
+      mode: this.config.snapshot ? 'github' : handle ? 'picker' : 'local',
+      ticket: this.config.snapshot?.ticket,
       title,
       options: this.config.custom || this.config.restart ? options : { ...options, ...saved },
       custom: this.custom,
@@ -106,12 +107,12 @@ export class EngineClient {
   private unload = () => {
     void this.close().catch(() => {})
   }
-  async close(forget = false) {
+  async close(forget = false, restart = false) {
     if (this.closed) return
     window.removeEventListener('pagehide', this.unload)
     this.controller.abort()
     this.clear()
-    if (this.key) await post(forget ? 'forget' : 'close', {}, this.key)
+    if (this.key) await post(forget ? 'forget' : 'close', { restart }, this.key)
     if (forget && this.identity) await forgetIdentity(this.identity)
     this.bridge = undefined
   }

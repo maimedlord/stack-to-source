@@ -26,6 +26,7 @@ import {
   type Role,
   reference,
 } from '../model'
+import { GitHubMark } from '../github/Links'
 import { NodeIcon } from './icons'
 import { canPickDirectory, type FolderChoice } from '../folders'
 
@@ -141,6 +142,7 @@ export function OpenDialog({
   close,
   folder,
   large,
+  github,
   config,
   demo,
   self,
@@ -148,6 +150,7 @@ export function OpenDialog({
 }: Close & {
   folder: (source: FolderChoice) => void
   large?: () => void
+  github?: () => void
   config?: () => void
   demo: () => void
   self: () => void
@@ -159,7 +162,7 @@ export function OpenDialog({
     <>
       <Heading
         title="Open repository"
-        desc="Choose source files on this computer. Analysis runs locally."
+        desc="Choose a project to analyze on this computer."
         close={close}
       />
       <div
@@ -196,6 +199,16 @@ export function OpenDialog({
           </span>
           <ChevronRight size={16} />
         </button>
+        {github && (
+          <button className="choice" onClick={github}>
+            <GitHubMark size={21} />
+            <span>
+              <b>Open from GitHub</b>
+              <small>Paste a URL, browse GitHub or manage downloads</small>
+            </span>
+            <ChevronRight size={16} />
+          </button>
+        )}
         {large && (
           <button className="choice" onClick={large}>
             <Server size={21} />
@@ -694,9 +707,16 @@ export function Help({ close, model }: Close & { model: Model }) {
             : 'Regular imports support up to 3,500 files, 512 KiB per file and 24 MiB per map. For larger projects use Open repository → Large repository engine in the built local viewer.'}
         </p>
         {!import.meta.env.DEV && (
-          <a className="help-guide" href="/guide" target="_blank" rel="noopener noreferrer">
-            Open the illustrated guide <ArrowUpRight size={15} aria-hidden="true" />
-          </a>
+          <>
+            <p>
+              Use <strong>Open repository → Open from GitHub</strong> to browse public projects, download
+              a revision or reopen a saved ZIP. Look for <strong>View on GitHub</strong> in the source
+              reader and journey evidence to visit the exact commit and line.
+            </p>
+            <a className="help-guide" href="/guide" target="_blank" rel="noopener noreferrer">
+              Open the illustrated guide <ArrowUpRight size={15} aria-hidden="true" />
+            </a>
+          </>
         )}
         <a
           className="help-guide"

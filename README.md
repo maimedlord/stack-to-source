@@ -14,7 +14,7 @@ Follow **Place order** from Next.js through FastAPI to PostgreSQL. Try adaptive 
 
 [<img src="docs/parcel-harbor.jpg" alt="Watch Stack to Source trace a checkout in Parcel Harbor on YouTube" width="640">](https://youtu.be/2LROQz5KriY)
 
-[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Large repository engine](#large-repository-engine) · [Contributing](#contributing) · [License](#license)
+[Chapters and captions](docs/walkthrough.md) · [Start and stop](#start-and-stop) · [Try the demo](#try-the-demo) · [Request journeys](#request-journeys) · [Map a repository](#map-a-repository) · [Open from GitHub](#open-from-github) · [Large repository engine](#large-repository-engine) · [Contributing](#contributing) · [License](#license)
 
 <!-- /github-only -->
 
@@ -36,7 +36,7 @@ npm start
 
 Open [the local map](http://127.0.0.1:4173/) in a browser. Orbit Store opens with five services, 18 files, three automatically detected requests and three saved feature paths. It needs no cloud account, API key, database or running copy of the application you want to explore. Press **Ctrl+C** in the server terminal to stop it.
 
-On Linux or WSL, you can also run `./start.sh` after cloning. It installs dependencies if `node_modules` is absent, builds when needed and starts the viewer. Use `./start.sh --stop` to stop that instance from another terminal. If the default port is busy, use `./start.sh --port 4174` and `./start.sh --stop --port 4174`.
+On Linux or WSL, you can also run `./start.sh` after cloning. It installs dependencies if the ZIP reader is missing, builds when needed and starts the viewer. Use `./start.sh --stop` to stop that instance from another terminal. If the default port is busy, use `./start.sh --port 4174` and `./start.sh --stop --port 4174`.
 
 ## Try the demo
 
@@ -157,6 +157,28 @@ On Linux and WSL, a second viewer started with `--repo` from the same checkout a
 
 **Private code** — The viewer listens on `127.0.0.1`. The server takes file paths from its launch arguments. Other processes on your computer can read a project served this way while the viewer runs. Keep the port local and stop the viewer when you finish. The regular browser picker keeps selected files in the tab. The optional engine uses the loopback server.
 
+## Open from GitHub
+
+In the built local viewer, choose **Open repository → Open from GitHub**. Select **Try Stack to Source** to map the published version of this project. You can also paste a public `https://github.com/owner/repository` URL or enter `owner/repository` and select **Preview**.
+
+1. **Find a project.** Under **Browse GitHub**, search by keyword, language, topic or minimum stars. Sort by stars, best match or recent updates. Search with the filters empty to see popular repositories. Select a result to preview it.
+2. **Pick a revision.** The preview starts on the default branch. Choose **Change revision** for another branch, release tag or commit ID. You can also paste a branch, release or commit URL directly. The download uses the exact commit shown, even if the branch moves.
+3. **Check space and choose a destination.** Review estimated ZIP and extracted sizes and the space available to the local viewer. Estimates can differ from the actual archive. The viewer needs temporary space for analysis even if you save the ZIP on another drive.
+4. **Download and open.** Choose an analysis scope and whether to save the index. Follow download and extraction progress, then review the [large repository engine](#large-repository-engine) assessment before starting analysis. Use **View on GitHub** from the index, source reader or journey evidence to visit the pinned revision, file or line.
+5. **Manage copies.** Return to **Open from GitHub → Downloads** to see storage use, reopen a snapshot offline or **Check for updates**. A branch checks its current tip, a release tag checks [GitHub’s designated latest release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and a commit checks the default branch. Reviewing and saving another revision keeps both copies.
+
+### Where downloads live
+
+- **Local library** saves one ZIP per download in `~/Downloads/Stack to Source` on the computer running the server. In WSL this is inside the distribution. To set another library, start the viewer with `npm start -- --downloads "/path/to/library"`. Reopen the viewer with the same location to manage those files.
+- **Folder on this computer → Browse…** lets supported browsers save the ZIP in a folder you choose, including a Windows folder when the viewer runs in WSL. Check the available space on that drive before saving. The browser can remember the folder in IndexedDB or ask you to select it again. When reopening or deleting the snapshot it sends the ZIP back to your local viewer for verification.
+- **Temporary download** keeps no ZIP or saved index after the session. Use **End session** in the repository index to release the temporary files. Closing the tab also requests cleanup. The server expires abandoned sessions.
+
+The server reads each [source archive](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives) into a temporary local SQLite database under `~/.cache/stack-to-source/github/`. The database contains source bytes while open. Stack to Source skips symbolic links, does not fetch submodules and never runs the downloaded project. The archive limits are 2 GiB compressed, 8 GiB expanded and 500,000 entries. The viewer checks for 96 MiB of spare space on its own storage during the transfer and extraction.
+
+Saved downloads have a local catalog entry and an optional separate index. **End session** before deleting an active download. **Delete download** asks for confirmation and removes that ZIP and its index. If the ZIP has changed, the viewer refuses to delete it. Use **Keep the ZIP and remove only the listing and index** to leave the file in place. Deleting a snapshot has no effect on GitHub.
+
+**Privacy** — Public repositories only. Searches, revision lookups, archive downloads and update checks contact GitHub without signing in. Keep private information out of search terms and URLs. Local folders, downloaded code and analysis results stay on your computer. If you reach [GitHub’s public request limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), you can still reopen saved downloads.
+
 ## Large repository engine
 
 The regular viewer remains the default. For a large folder, select **Open repository → Large repository engine** in the built local viewer. Choose a scope, select **Choose folder** and grant read access. This option requires a browser with a direct directory picker. It sends the inventory, in-scope content and pages you request to the Stack to Source server on this computer. The regular browser picker keeps the selected files in the tab.
@@ -259,7 +281,7 @@ The directory tree supplies the hierarchy. In regular mode, a browser worker par
 
 ## Development
 
-After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for the optional engine, `--repo`, `--config`, the local guide and third-party notices.
+After installing dependencies, run `npm run dev` for the Vite server at [127.0.0.1 on port 5175](http://127.0.0.1:5175/). This mode supports the built-in projects and browser picker. Use the production server for GitHub browsing and downloads, the optional engine, `--repo`, `--config`, the local guide and third-party notices.
 
 ```sh
 npm test
@@ -268,11 +290,12 @@ npx playwright install chromium
 npm run verify
 ```
 
-`npm run verify` runs the analysis and layout tests, type checks, production build, engine tests and Chromium browser tests. After building, `npm run test:engine` runs just the engine tests. For a synthetic scale test, run `npm run benchmark:engine -- 1000000 complete`. It generates small, repeated TypeScript inputs in memory with 1% application files and 99% installed packages. It checks inventory, analysis, refresh and paging. Real projects can take much longer. The browser tests use ports 47173, 47174 and 47175. On a fresh Linux installation, Chromium may require additional system libraries.
+`npm run verify` runs the analysis and layout tests, type checks, production build, engine tests and Chromium browser tests. After building, `npm run test:engine` runs just the engine tests. For a synthetic scale test, run `npm run benchmark:engine -- 1000000 complete`. It generates small, repeated TypeScript inputs in memory with 1% application files and 99% installed packages. It checks inventory, analysis, refresh and paging. Real projects can take much longer. The browser tests use ports 47173–47176. GitHub tests use local fixtures and temporary libraries. On a fresh Linux installation, Chromium may require additional system libraries.
 
 | Area | Source |
 | --- | --- |
 | File selection and worker coordination | `src/workspace.ts` |
+| GitHub search, previews, download management and source links | `github/` and `src/github/` |
 | Optional local index, streaming and analysis workers | `engine/` and `scripts/engine.mjs` |
 | Large repository controls, page cache and map views | `src/engine/` |
 | Language parsing, service detection and links | `src/analysis/` |

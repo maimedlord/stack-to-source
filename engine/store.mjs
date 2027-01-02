@@ -6,8 +6,7 @@ import { createHash } from 'node:crypto'
 
 // No absolute repository paths or file contents are saved in the index.
 // A private session uses SQLite's anonymous, automatically deleted temp file.
-export function indexPath(root, identity) {
-  if (!root && !/^[a-f0-9]{64}$/.test(identity)) throw Error('A saved folder identity is required.')
+export function privateCache(root) {
   const dir = resolve(homedir(), '.cache', 'stack-to-source')
   function check(location) {
     if (!root) return
@@ -28,6 +27,11 @@ export function indexPath(root, identity) {
   const st = lstatSync(dir)
   if (!st.isDirectory() || (process.getuid && (st.mode & 0o077 || st.uid !== process.getuid())))
     throw Error('Use a private, owner-only cache directory.')
+  return dir
+}
+export function indexPath(root, identity) {
+  if (!root && !/^[a-f0-9]{64}$/.test(identity)) throw Error('A saved folder identity is required.')
+  const dir = privateCache(root)
   const name = createHash('sha256')
     .update(root ? 'cli:' + root : 'handle:' + identity)
     .digest('hex')
