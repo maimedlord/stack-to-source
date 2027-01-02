@@ -15,13 +15,15 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5175 --strictPort",
-    "build": "tsc --noEmit && vite build && node scripts/notices.mjs && node scripts/guide.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/engine.mjs && node scripts/notices.mjs && node scripts/guide.mjs",
     "start": "node server.mjs",
     "test": "tsx --test tests/*.test.ts .github/cla/*.test.mjs",
-    "check": "npm run test && npm run build",
+    "check": "npm run test && npm run build && npm run test:engine",
+    "benchmark:engine": "node scripts/benchmark.mjs",
+    "test:engine": "node --test tests/engine/*.test.mjs",
     "test:browser": "playwright test",
     "verify": "npm run check && npm run test:browser",
-    "format": "prettier --write src tests scripts docs/guide.css server.mjs index.html tsconfig.json playwright.config.ts vite.config.ts"
+    "format": "prettier --write src tests engine scripts docs/guide.css server.mjs index.html tsconfig.json playwright.config.ts vite.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.2",

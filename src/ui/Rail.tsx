@@ -206,6 +206,8 @@ function ListItem({ item, props, subtitle }: { item: Item; props: Props; subtitl
   )
 }
 
+import { ConnectionEvidence } from '../engine/ConnectionEvidence'
+import { useEngine, useExcerpt } from '../engine/context'
 function Evidence({ link, props, base }: { link: Link; props: Props; base?: string }) {
   const { model, read } = props
   const [open, setOpen] = useState(false)
@@ -214,12 +216,15 @@ function Evidence({ link, props, base }: { link: Link; props: Props; base?: stri
   const out = base ? contains(model, base, link.from) : true
   const target = out ? b : a
   const ev = link.evidence
-  const text = ev ? model.files.get(ev.file)?.split('\n')[ev.line - 1]?.trim() : ''
+  const text = useExcerpt(model, ev?.file, ev?.line)
   return (
     <div className="evidence">
       <div className="direction">
         {out ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}
-        <span>{link.label}</span>
+        <span>
+          {link.label}
+          {(link.weight ?? 1) > 1 ? ' × ' + link.weight : ''}
+        </span>
         {link.kind === 'manual' && (
           <button
             className="icon-btn"
@@ -240,6 +245,7 @@ function Evidence({ link, props, base }: { link: Link; props: Props; base?: stri
         }
       />
       {link.note && <small>{link.note}</small>}
+      {!ev && model.index && <ConnectionEvidence link={link} model={model} />}
       {ev && (
         <button
           className="evidence-line"
@@ -286,6 +292,8 @@ function References({ links, props, base }: { links: Link[]; props: Props; base?
 
 function Inspector({ props, item }: { props: Props; item: Item }) {
   const { model, go, read } = props
+  const engine = useEngine()
+  const indexed = model.index?.get(item.id)
   const links = related(model, item.id, props.links)
   const location = reference(model, item)
   const span = item.span
@@ -308,11 +316,19 @@ function Inspector({ props, item }: { props: Props; item: Item }) {
         ) : (
           <p className="mono">{location}</p>
         )}
+        {indexed && (
+          <p className="eng-entry">
+            {indexed.kind === 'dir'
+              ? indexed.total.toLocaleString() + ' entries'
+              : indexed.state + ' · ' + indexed.bytes.toLocaleString() + ' bytes'}{' '}
+            · {indexed.tag}
+          </p>
+        )}
         {span && item.kind === 'symbol' && <code className="signature">{item.info}</code>}
         <div className="split">
           <button className="btn" onClick={() => go(item.id)}>
             <Crosshair size={14} />
-            Focus
+            {indexed?.kind === 'dir' ? 'Open folder' : 'Focus'}
           </button>
           {item.file && (
             <button className="btn" onClick={() => read(item.id)}>
@@ -321,6 +337,12 @@ function Inspector({ props, item }: { props: Props; item: Item }) {
             </button>
           )}
         </div>
+        {engine && indexed?.kind === 'file' && (
+          <button className="text-btn" onClick={() => engine.navigate({ file: indexed.id })}>
+            <Crosshair size={14} />
+            Map related files
+          </button>
+        )}
         {!model.sample && (item.kind === 'folder' || item.kind === 'service') && (
           <button className="text-btn" onClick={() => props.editService(item.id)}>
             <Settings2 size={14} />
@@ -342,7 +364,7 @@ function Inspector({ props, item }: { props: Props; item: Item }) {
       )}
       <Section
         title="Connections"
-        count={links.length}
+        count={links.reduce((n, l) => n + (l.weight ?? 1), 0)}
         action={
           <button
             className="icon-btn"
@@ -492,6 +514,7 @@ function Nearby({ props }: { props: Props }) {
 }
 
 export function Rail(props: Props) {
+  const engine = useEngine()
   const { panel, model, filters } = props
   const [manual, setManual] = useState(new Set<string>())
   const [overrides, setOverrides] = useState(new Set<string>())
@@ -584,7 +607,15 @@ export function Rail(props: Props) {
               </div>
             </nav>
             {!props.selected && props.location !== rootID && <Nearby props={props} />}
-            <JourneyList model={model} jump={props.jump} filters={filters} />
+            {engine ? (
+              <button className="eng-journeys-link" onClick={() => engine.open('journeys')}>
+                <Waypoints size={15} />
+                Journeys <strong>{engine.status.count.journeys.toLocaleString()}</strong>
+                <ChevronRight size={14} />
+              </button>
+            ) : (
+              <JourneyList model={model} jump={props.jump} filters={filters} />
+            )}
             <Section
               title="Feature paths"
               action={
@@ -632,7 +663,10 @@ export function Rail(props: Props) {
                 {model.items.get(panel.pack.from)?.name} → {model.items.get(panel.pack.to)?.name}
               </h2>
             </div>
-            <Section title="References" count={panel.pack.links.length}>
+            <Section
+              title="References"
+              count={panel.pack.links.reduce((n, l) => n + (l.weight ?? 1), 0)}
+            >
               <References props={props} links={panel.pack.links} />
             </Section>
           </>
@@ -640,9 +674,9 @@ export function Rail(props: Props) {
       </div>
       {explore ? (
         <div className="rail-foot">
-          <button onClick={props.attach}>
+          <button onClick={engine ? () => engine.open('resources') : props.attach}>
             <Settings2 size={16} />
-            Attach configuration
+            {engine ? 'Engine settings' : 'Attach configuration'}
             <Plus size={15} />
           </button>
         </div>

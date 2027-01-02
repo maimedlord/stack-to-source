@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { EngineClient } from './engine/client'
+import { EngineLaunch } from './engine/Resources'
+import { Session } from './engine/Session'
+import { EngineBar } from './engine/Panel'
+import { IndexedReader } from './engine/Reader'
+import { useEngine } from './engine/context'
+import { projectMap } from './engine/map'
+import type { EngineRequest } from './engine/types'
 import { createRoot } from 'react-dom/client'
 import {
   Boxes,
@@ -59,14 +67,21 @@ import './ui/journeys.css'
 import './ui/timing.css'
 import './ui/themes.css'
 import './ui/appearance.css'
+import './engine/engine.css'
 
 type Modal =
-  | { kind: 'help' | 'open' | 'find' | 'settings' }
+  | { kind: 'help' | 'open' | 'find' | 'settings' | 'engine' }
   | { kind: 'source'; target: SourceTarget }
   | { kind: 'newpath'; from?: string; edit?: Pathway }
   | { kind: 'link'; from: string }
   | { kind: 'service'; id: string }
-type Project = { model: Model; req: BuildRequest; key: number; resumeJourney?: string }
+type Project = {
+  model: Model
+  req: BuildRequest
+  key: number
+  resumeJourney?: string
+  engine?: EngineClient
+}
 type Notes = { paths: Pathway[]; links: Link[]; services: ServiceNote[] }
 const empty: Notes = { paths: [], links: [], services: [] }
 function keyFor(m: Model) {
@@ -77,6 +92,7 @@ function keyFor(m: Model) {
   return ['stack-to-source-v1', m.title, a].join('/')
 }
 function getNotes(model: Model) {
+  if (model.index) return empty
   try {
     const key = keyFor(model)
     // Keep annotations readable for people who tried the original local preview.
@@ -218,7 +234,7 @@ function TopBar({
 }
 type WorkspaceProps = {
   project: Project
-  open: (r: Promise<BuildRequest | null> | BuildRequest) => void
+  open: (r: ProjectSource) => void
   attach: (resumeJourney?: string) => void
   choose: (source: FolderChoice) => void
   hasServer: boolean
@@ -228,6 +244,7 @@ type WorkspaceProps = {
 }
 function Workspace({ project, open, choose, attach, hasServer, busy, recent, error }: WorkspaceProps) {
   const { model: base, req } = project
+  const engine = useEngine()
   const [notes, setNotes] = useState(() => getNotes(base))
   const model = useMemo(() => namedServices(base, notes.services), [base, notes.services])
   const [portrait, setPortrait] = useState(
@@ -248,6 +265,18 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   })
   const overlay = useMemo(() => (panel.kind === 'journey' ? journeyMap(panel) : undefined), [panel])
   const [selected, setSelected] = useState<string>()
+  const client = engine?.client
+  const focused = engine?.view.file ? engine.page.rows[0]?.path : undefined
+  const initialLine = engine?.view.line
+  useEffect(() => {
+    if (!client || panel.kind !== 'journey') return
+    const hops = panel.journey.branches[panel.branch].hops
+    for (const hop of hops.slice(Math.max(0, panel.index), panel.index + 3)) {
+      const ref = hop.proof[0],
+        file = model.index?.get(fileID(ref.file))
+      if (file?.included) void client.read(file, { line: ref.line }).catch(() => {})
+    }
+  }, [client, model, panel])
   const [location, setLocation] = useState(rootID)
   const [line, setLine] = useState<{ id: string; n: number }>()
   const [panelModal, setModal] = useState<Modal>()
@@ -272,7 +301,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     index: 'index' in panel ? panel.index : -1,
     count,
     readMs,
-    blocked: !!modal || busy,
+    blocked: !!modal || busy || !!engine?.hasOverlay,
     go(i) {
       if (panel.kind === 'journey') followJourney(panel.journey, i, panel.branch)
       if (panel.kind === 'path') followPath(panel.path, i)
@@ -291,6 +320,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   const close = settingsOpen ? closeSettings : () => setModal(undefined)
   function save(n: Notes) {
     setNotes(n)
+    if (base.index) return
     try {
       localStorage.setItem(keyFor(base), JSON.stringify(n))
     } catch {
@@ -316,6 +346,11 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     setFull(false)
   }
   function go(id: string, n?: number) {
+    const entry = model.index?.get(id)
+    if (entry?.kind === 'dir' && engine) {
+      engine.navigate({ folder: entry.id, all: !entry.included || engine.view.all })
+      return
+    }
     if (id === rootID) {
       home()
       return
@@ -327,6 +362,14 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     camera.current?.go(id, n)
     if (small()) setCollapsed(true)
   }
+  useEffect(() => {
+    if (!focused) return
+    const handle = requestAnimationFrame(() => {
+      inspect(fileID(focused))
+      go(fileID(focused), initialLine)
+    })
+    return () => cancelAnimationFrame(handle)
+  }, [focused, initialLine])
   function pick(id: string) {
     close()
     inspect(id)
@@ -396,10 +439,10 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   }
   const openDialog = () => setModal({ kind: 'open' })
   const openHelp = () => setModal({ kind: 'help' })
-  const openFinder = () => setModal({ kind: 'find' })
+  const openFinder = () => (engine ? engine.open('files') : setModal({ kind: 'find' }))
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (busy || modal || e.defaultPrevented) return
+      if (busy || modal || engine?.hasOverlay || e.defaultPrevented) return
       const target = e.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       if (target instanceof HTMLSelectElement && e.key !== '[' && e.key !== ']') return
@@ -497,21 +540,23 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
     [model],
   )
   const modalLabel =
-    modal?.kind === 'settings'
-      ? 'Settings'
-      : modal?.kind === 'help'
-        ? 'Help and shortcuts'
-        : modal?.kind === 'open'
-          ? 'Open repository'
-          : modal?.kind === 'source'
-            ? 'Source viewer'
-            : modal?.kind === 'newpath'
-              ? 'Feature path'
-              : modal?.kind === 'link'
-                ? 'New connection'
-                : modal?.kind === 'service'
-                  ? 'Map service'
-                  : 'Search'
+    modal?.kind === 'engine'
+      ? 'Large repository engine'
+      : modal?.kind === 'settings'
+        ? 'Settings'
+        : modal?.kind === 'help'
+          ? 'Help and shortcuts'
+          : modal?.kind === 'open'
+            ? 'Open repository'
+            : modal?.kind === 'source'
+              ? 'Source viewer'
+              : modal?.kind === 'newpath'
+                ? 'Feature path'
+                : modal?.kind === 'link'
+                  ? 'New connection'
+                  : modal?.kind === 'service'
+                    ? 'Map service'
+                    : 'Search'
   return (
     <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')} inert={busy}>
       {!full && (
@@ -524,6 +569,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           onSettings={openSettings}
         />
       )}
+      {!full && <EngineBar />}
       <div className="app-content">
         {!isHidden && (
           <>
@@ -547,7 +593,8 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
               links={links}
               attach={() => {
                 playback.pause()
-                attach(panel.kind === 'journey' ? panel.journey.id : undefined)
+                if (engine) engine.open('files')
+                else attach(panel.kind === 'journey' ? panel.journey.id : undefined)
               }}
               newPath={(from, edit) => setModal({ kind: 'newpath', from, edit })}
               removePath={(path) => {
@@ -569,7 +616,7 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           guideOptions={{
             timing,
             motion,
-            paused: playback.state === 'paused' || settingsOpen,
+            paused: playback.state === 'paused' || settingsOpen || !!engine?.hasOverlay,
             onMoving: playback.setMoving,
             onManual: playback.stop,
           }}
@@ -626,11 +673,15 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
             )}
             <span>
               <FileCode2 />
-              {model.files.size} {model.files.size === 1 ? 'file' : 'files'}
+              {engine
+                ? engine.page.rows.length + ' map entries'
+                : model.files.size + ' ' + (model.files.size === 1 ? 'file' : 'files')}
             </span>
             <span>
               <Link2 />
-              {links.length} {links.length === 1 ? 'reference' : 'references'}
+              {engine
+                ? 'Temporary annotations'
+                : links.length + ' ' + (links.length === 1 ? 'reference' : 'references')}
             </span>
           </div>
           {!!model.warnings.length && (
@@ -667,7 +718,25 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           wide={modal.kind === 'source'}
           extra={modal.kind}
         >
-          {modal.kind === 'source' && (
+          {modal.kind === 'engine' && <EngineLaunch open={open} close={close} />}
+          {modal.kind === 'source' && engine && (
+            <IndexedReader
+              entry={model.index!.get(fileID(model.items.get(modal.target.id)!.file!))!}
+              target={modal.target}
+              model={model}
+              close={close}
+              locate={(id, n) => {
+                if (panel.kind === 'journey') {
+                  playback.stop()
+                  locateEvidence(id, n)
+                } else {
+                  inspect(id)
+                  go(id, n)
+                }
+              }}
+            />
+          )}
+          {modal.kind === 'source' && !engine && (
             <SourceViewer
               target={modal.target}
               model={model}
@@ -686,15 +755,20 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
           {modal.kind === 'find' && <Finder model={model} pick={pick} />}
           {modal.kind === 'open' && (
             <OpenDialog
+              large={import.meta.env.DEV ? undefined : () => setModal({ kind: 'engine' })}
               close={close}
               folder={(source) => {
                 close()
                 choose(source)
               }}
-              config={() => {
-                close()
-                attach()
-              }}
+              config={
+                engine
+                  ? undefined
+                  : () => {
+                      close()
+                      attach()
+                    }
+              }
               demo={() => {
                 close()
                 open(demo)
@@ -759,7 +833,10 @@ function Workspace({ project, open, choose, attach, hasServer, busy, recent, err
   )
 }
 type ProjectSource =
-  Promise<BuildRequest | null> | BuildRequest | ((options: ReadOptions) => Promise<BuildRequest>)
+  | Promise<BuildRequest | EngineRequest | null>
+  | BuildRequest
+  | EngineRequest
+  | ((options: ReadOptions) => Promise<BuildRequest>)
 
 // Show the most recent count once per frame, even if the next read stalls.
 async function readProject(
@@ -829,9 +906,10 @@ function App() {
   const directory = useRef<HTMLInputElement>(null),
     config = useRef<HTMLInputElement>(null)
   const job = useRef<AbortController | null>(null)
+  const activeEngine = useRef<EngineClient | undefined>(undefined)
   const counter = useRef(0)
   const resume = useRef<string | undefined>(undefined)
-  const load = useCallback(async (source: ProjectSource, resumeJourney?: string) => {
+  const load = useCallback(async (source: ProjectSource, resumeJourney?: string, forget = false) => {
     job.current?.abort()
     const controller = new AbortController()
     job.current = controller
@@ -841,9 +919,42 @@ function App() {
     try {
       const req = (await readProject(source, signal, setProgress)) ?? demo
       if (signal.aborted) return
+      if ('engine' in req) {
+        setProgress('Opening local index')
+        if (activeEngine.current) {
+          const prior = activeEngine.current
+          activeEngine.current = undefined
+          setProject(undefined)
+          await prior.close(forget)
+        }
+        const engine = await new EngineClient(req).connect()
+        if (signal.aborted) {
+          await engine.close()
+          return
+        }
+        activeEngine.current = engine
+        const model = projectMap(
+          req.title,
+          {
+            rows: [],
+            crumbs: [],
+            symbols: [],
+            edges: [],
+            offset: 0,
+            pageSize: 120,
+            more: false,
+            clipped: false,
+          },
+          {},
+        )
+        setProject({ engine, model, req: { title: req.title, inputs: [] }, key: ++counter.current })
+        return
+      }
       setProgress('Mapping ' + req.inputs.length.toLocaleString() + ' files')
       const model = await analyze(req, controller.signal)
       if (controller.signal.aborted) return
+      void activeEngine.current?.close().catch(() => {})
+      activeEngine.current = undefined
       setProject({ model, req, key: ++counter.current, resumeJourney })
       setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
     } catch (err) {
@@ -918,6 +1029,22 @@ function App() {
       if (input.files === files) input.value = ''
     })
   }
+  const workspace = (shown: Project) => (
+    <Workspace
+      key={shown.key}
+      project={shown}
+      open={load}
+      choose={choose}
+      attach={(id) => {
+        resume.current = id
+        config.current?.click()
+      }}
+      hasServer={hasServer}
+      busy={!!progress}
+      recent={recent}
+      error={setMessage}
+    />
+  )
   return (
     <>
       <input
@@ -939,22 +1066,29 @@ function App() {
         ref={config}
         onChange={(e) => processFiles(e, true)}
       />
-      {project && (
-        <Workspace
-          key={project.key}
-          project={project}
-          open={load}
-          choose={choose}
-          attach={(id) => {
-            resume.current = id
-            config.current?.click()
-          }}
-          hasServer={hasServer}
-          busy={!!progress}
-          recent={recent}
-          error={setMessage}
-        />
-      )}
+      {project &&
+        (project.engine ? (
+          <Session
+            key={project.key}
+            client={project.engine}
+            report={setMessage}
+            restart={(options, forget) =>
+              load({ ...project.engine!.config, options }, undefined, forget)
+            }
+            leave={() => void load(demo)}
+          >
+            {(scene) =>
+              workspace({
+                ...project,
+                model: scene.model,
+                key: scene.key,
+                resumeJourney: scene.page.journey?.id,
+              })
+            }
+          </Session>
+        ) : (
+          workspace(project)
+        ))}
       {progress && (
         <div className="loading" role="status">
           <img src="/stack-to-source.svg" alt="Stack to Source" />

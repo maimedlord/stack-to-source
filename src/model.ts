@@ -1,3 +1,4 @@
+import type { Entry } from './engine/types'
 export type Kind = 'system' | 'service' | 'folder' | 'group' | 'file' | 'symbol'
 export type Role =
   'web' | 'gateway' | 'api' | 'postgres' | 'redis' | 'queue' | 'worker' | 'config' | 'normal'
@@ -79,6 +80,7 @@ export type Journey = {
   branches: JourneyBranch[]
 }
 export type Link = {
+  weight?: number
   from: string
   to: string
   kind: Relation
@@ -99,6 +101,7 @@ export type Pathway = {
 }
 export type ServiceNote = { id: string; name: string; role: Role; port?: string }
 export type Model = {
+  index?: Map<string, Entry>
   title: string
   root: string
   items: Map<string, Item>

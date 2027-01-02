@@ -1,4 +1,5 @@
-import { type ReactNode, type CSSProperties } from 'react'
+import { usePage } from '../engine/context'
+import { useMemo, type ReactNode, type CSSProperties } from 'react'
 import { ArrowUpRight, Maximize2 } from 'lucide-react'
 import { type Item, type Model, type Link, contains, ancestors } from '../model'
 import { NodeIcon, accent } from '../ui/icons'
@@ -12,6 +13,7 @@ import {
   transform,
   overlaps,
   clamp,
+  paged,
   sheet,
   blockRect,
 } from './layout'
@@ -43,7 +45,24 @@ function SourceFace({ item, box, props }: { item: Item; box: Rect; props: Props 
   const model = scene.model
   const tile = scene.tiles.get(item.id)!
   const data = sheet(model, item, tile.box)
-  const text = model.files.get(item.file!)!
+  const entry = model.index?.get(item.id)
+  const streamed = paged(model, item)
+  const target =
+    focusedLine?.id === item.id
+      ? focusedLine.n
+      : selected
+        ? model.items.get(selected)?.span?.start
+        : undefined
+  const state = usePage(entry, streamed && target && entry?.lines ? { line: target } : {})
+  const page = state?.page
+  const text = page?.text ?? model.files.get(item.file!) ?? ''
+  const tokenFile = useMemo(() => (entry ? { ...item } : item), [item, entry, page])
+  const offset = streamed ? Math.max(0, (page?.first ?? 1) - 1, (target ?? 1) - 1) : 0
+  const skipped = streamed ? offset - Math.max(0, (page?.first ?? 1) - 1) : 0
+  const content = useMemo(
+    () => (page ? text.split('\n', streamed ? skipped + 20 : undefined).slice(skipped) : data.lines),
+    [page, text, streamed, skipped, data],
+  )
   const visibleHeader = clamp(box.h * 0.11, 17, 40)
   return (
     <>
@@ -59,7 +78,9 @@ function SourceFace({ item, box, props }: { item: Item; box: Rect; props: Props 
         <NodeIcon item={item} size={16} />
         <b>{item.name}</b>
         <span>
-          {item.span ? 'L' + item.span.start + '–' + item.span.end : data.lines.length + ' lines'}
+          {item.span
+            ? 'L' + item.span.start + '–' + item.span.end
+            : (entry?.lines ?? data.lines.length) + ' lines'}
         </span>
         <button
           data-hud=""
@@ -70,120 +91,133 @@ function SourceFace({ item, box, props }: { item: Item; box: Rect; props: Props 
           Read <ArrowUpRight size={13} />
         </button>
       </div>
-      {data.blocks.map((b) => {
-        const r = transform(blockRect(tile.box, data, b.index), view)
-        if (!overlaps(r, size) || r.h < 6 || r.w < 9) return null
-        const onLine = focusedLine?.id === item.id ? focusedLine.n : undefined
-        const chosen = selected && model.items.get(selected)
-        const chosenSymbol =
-          chosen && chosen.kind === 'symbol' && chosen.file === item.file ? chosen : undefined
-        const highlight = chosenSymbol?.span
-        const active =
-          (!!b.symbol && (selected === b.symbol || emphasis?.has(b.symbol))) ||
-          (!!highlight && highlight.start <= b.end && highlight.end >= b.start) ||
-          (onLine !== undefined && b.start <= onLine && b.end >= onLine)
-        const style: CSSProperties = {
-          left: r.x - box.x,
-          top: r.y - box.y,
-          width: r.w - 3,
-          height: r.h - 3,
-        }
-        const count = b.end - b.start + 1
-        const titleH = clamp(r.h * 0.15, 14, 29)
-        const font = clamp(
-          Math.min((r.h - titleH - 9) / ((count + 0.28) * 1.53), (r.w - 26) / (b.width * 0.625 + 6)),
-          1.25,
-          29,
-        )
-        const lineHeight = font * 1.53
-        const scale = font >= 6
-        const symbol = b.symbol ? model.items.get(b.symbol) : undefined
-        // Keep the text inside its fixed tile and inside the visible part of a very wide file.
-        // A pan can still expose the full line when it is wider than the viewport.
-        const visibleLeft = Math.max(0, -r.x),
-          visibleRight = Math.min(r.w, size.w - r.x)
-        const codeW = Math.min(r.w - 3, font * (b.width * 0.61 + 6) + 18)
-        const codeH = count * lineHeight + titleH + 7
-        const left = clamp((visibleLeft + visibleRight - codeW) / 2, 0, Math.max(0, r.w - 3 - codeW))
-        const inset = clamp(-r.y + Math.max(14, size.h * 0.1), 0, Math.max(0, r.h - codeH - 4))
-        const firstLine = Math.max(
-          b.start,
-          b.start + Math.floor((-r.y - inset - titleH) / lineHeight) - 2,
-        )
-        const lastLine = Math.min(b.end, b.start + Math.ceil((size.h - r.y - inset) / lineHeight) + 2)
-        const headerPos = clamp(visibleLeft + 9, 0, Math.max(0, r.w - 200))
-        return (
-          <div
-            key={b.index}
-            data-node={b.symbol || item.id}
-            data-code-start={b.start}
-            className={'code-piece' + (active ? ' emphasized' : '')}
-            style={style}
-          >
-            {r.h >= 34 && r.w >= 80 && (
-              <div
-                className="piece-title"
-                style={{
-                  height: titleH,
-                  fontSize: clamp(r.w / 18, 8, 12),
-                  marginLeft: headerPos,
-                  marginTop: inset,
-                  width: Math.min(r.w - headerPos - 3, Math.max(170, visibleRight - headerPos - 4)),
-                }}
-              >
-                {symbol && <NodeIcon item={symbol} size={clamp(titleH * 0.57, 10, 15)} />}
-                <b>{b.name}</b>
-                {r.w > 155 && (
-                  <span>
-                    L{b.start}–{b.end}
-                  </span>
-                )}
-              </div>
-            )}
-            {r.h > 25 && (
-              <div
-                className="code-lines"
-                style={{
-                  fontSize: font,
-                  lineHeight: lineHeight + 'px',
-                  marginLeft: left,
-                  paddingTop: Math.max(0, firstLine - b.start) * lineHeight,
-                }}
-              >
-                {data.lines.slice(firstLine - 1, lastLine).map((l, j) => {
-                  const n = firstLine + j
-                  const highlight = onLine === n || chosenSymbol?.span?.start === n
-                  return (
-                    <div
-                      key={n}
-                      data-line={n}
-                      className={'mini-line' + (highlight ? ' highlight-line' : '')}
-                      style={{ height: lineHeight }}
-                    >
-                      {scale ? (
-                        <>
-                          <span>{n}</span>
-                          <code>
-                            <CodeLine file={item} text={text} n={n} />
-                          </code>
-                        </>
-                      ) : (
-                        <i
-                          style={{
-                            marginLeft: (2 + Math.max(0, l.search(/\S/))) * font * 0.55,
-                            width: Math.max(0, l.trim().length) * font * 0.55,
-                            height: Math.max(1, font * 0.54),
-                          }}
-                        />
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )
-      })}
+      {entry && !page ? (
+        <div className="eng-tile-hint">
+          {state?.error ||
+            (!entry.included || ['binary', 'unavailable', 'changed', 'oversized'].includes(entry.state)
+              ? entry.state
+              : 'Reading…')}
+        </div>
+      ) : (
+        data.blocks.map((b) => {
+          const r = transform(blockRect(tile.box, data, b.index), view)
+          if (!overlaps(r, size) || r.h < 6 || r.w < 9) return null
+          const onLine = focusedLine?.id === item.id ? focusedLine.n : undefined
+          const chosen = selected && model.items.get(selected)
+          const chosenSymbol =
+            chosen && chosen.kind === 'symbol' && chosen.file === item.file ? chosen : undefined
+          const highlight = chosenSymbol?.span
+          const active =
+            (!!b.symbol && (selected === b.symbol || emphasis?.has(b.symbol))) ||
+            (!!highlight && highlight.start <= b.end && highlight.end >= b.start) ||
+            (onLine !== undefined && b.start <= onLine && b.end >= onLine)
+          const style: CSSProperties = {
+            left: r.x - box.x,
+            top: r.y - box.y,
+            width: r.w - 3,
+            height: r.h - 3,
+          }
+          const count = b.end - b.start + 1
+          const titleH = clamp(r.h * 0.15, 14, 29)
+          const font = clamp(
+            Math.min((r.h - titleH - 9) / ((count + 0.28) * 1.53), (r.w - 26) / (b.width * 0.625 + 6)),
+            1.25,
+            29,
+          )
+          const lineHeight = font * 1.53
+          const scale = font >= 6
+          const symbol = b.symbol ? model.items.get(b.symbol) : undefined
+          // Keep the text inside its fixed tile and inside the visible part of a very wide file.
+          // A pan can still expose the full line when it is wider than the viewport.
+          const visibleLeft = Math.max(0, -r.x),
+            visibleRight = Math.min(r.w, size.w - r.x)
+          const codeW = Math.min(r.w - 3, font * (b.width * 0.61 + 6) + 18)
+          const codeH = count * lineHeight + titleH + 7
+          const left = clamp((visibleLeft + visibleRight - codeW) / 2, 0, Math.max(0, r.w - 3 - codeW))
+          const inset = clamp(-r.y + Math.max(14, size.h * 0.1), 0, Math.max(0, r.h - codeH - 4))
+          const firstLine = Math.max(
+            b.start,
+            b.start + Math.floor((-r.y - inset - titleH) / lineHeight) - 2,
+          )
+          const lastLine = Math.min(b.end, b.start + Math.ceil((size.h - r.y - inset) / lineHeight) + 2)
+          const headerPos = clamp(visibleLeft + 9, 0, Math.max(0, r.w - 200))
+          return (
+            <div
+              key={b.index}
+              data-node={b.symbol || item.id}
+              data-code-start={b.start}
+              className={'code-piece' + (active ? ' emphasized' : '')}
+              style={style}
+            >
+              {r.h >= 34 && r.w >= 80 && (
+                <div
+                  className="piece-title"
+                  style={{
+                    height: titleH,
+                    fontSize: clamp(r.w / 18, 8, 12),
+                    marginLeft: headerPos,
+                    marginTop: inset,
+                    width: Math.min(r.w - headerPos - 3, Math.max(170, visibleRight - headerPos - 4)),
+                  }}
+                >
+                  {symbol && <NodeIcon item={symbol} size={clamp(titleH * 0.57, 10, 15)} />}
+                  <b>{b.name}</b>
+                  {r.w > 155 && (
+                    <span>
+                      L{b.start + offset}–{b.end + offset}
+                    </span>
+                  )}
+                </div>
+              )}
+              {r.h > 25 && (
+                <div
+                  className="code-lines"
+                  style={{
+                    fontSize: font,
+                    lineHeight: lineHeight + 'px',
+                    marginLeft: left,
+                    paddingTop: Math.max(0, firstLine - b.start) * lineHeight,
+                  }}
+                >
+                  {content.slice(firstLine - 1, lastLine).map((l, j) => {
+                    const n = firstLine + j + offset
+                    const highlight = onLine === n || chosenSymbol?.span?.start === n
+                    return (
+                      <div
+                        key={n}
+                        data-line={n}
+                        className={'mini-line' + (highlight ? ' highlight-line' : '')}
+                        style={{ height: lineHeight }}
+                      >
+                        {scale ? (
+                          <>
+                            <span>{n}</span>
+                            <code>
+                              {streamed ? (
+                                l.slice(0, 500)
+                              ) : (
+                                <CodeLine file={tokenFile} text={text} n={n} />
+                              )}
+                            </code>
+                          </>
+                        ) : (
+                          <i
+                            style={{
+                              marginLeft: (2 + Math.max(0, l.search(/\S/))) * font * 0.55,
+                              width: Math.max(0, l.trim().length) * font * 0.55,
+                              height: Math.max(1, font * 0.54),
+                            }}
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
     </>
   )
 }

@@ -352,7 +352,6 @@ function configRefs(model: Model, link: Link): Proof[] {
     .findIndex((s) => /^\s*port(?:\s+|\s*=\s*)\d+/.test(s))
   return line !== undefined && line >= 0 ? [proof(to.file, line + 1, 'Configured port')] : []
 }
-const journeyLimit = 250
 const branchLimit = 96
 export function inferJourneys(
   model: Model,
@@ -365,6 +364,7 @@ export function inferJourneys(
   sources: Sources,
   mounts: MountCall[],
   onMatch: OnMatch,
+  journeyLimit = 250,
 ) {
   const guard = methodChecks(sources)
   const lookup = index.index()
