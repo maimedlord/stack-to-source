@@ -1,20 +1,19 @@
 import { createServer } from 'node:http'
-import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { readFile, lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolve, relative, sep, join, basename, extname, isAbsolute } from 'node:path'
 import { parseArgs } from 'node:util'
 import { compareNames, eligible, skipDir, ImportBudget, MAX_DEPTH } from './src/analysis/filter.ts'
 
-const { values: opts } = parseArgs({
-  options: {
-    repo: { type: 'string' },
-    config: { type: 'string', multiple: true, default: [] },
-    port: { type: 'string', default: '4173' },
-    help: { type: 'boolean', short: 'h' },
-    stop: { type: 'boolean' },
-  },
-})
+const options = {
+  repo: { type: 'string' },
+  config: { type: 'string', multiple: true, default: [] },
+  port: { type: 'string', default: '4173' },
+  help: { type: 'boolean', short: 'h' },
+  stop: { type: 'boolean' },
+}
+const { values: opts } = parseArgs({ options })
 if (opts.help) {
   console.log(
     'Usage: npm start -- [--repo path] [--config path ...] [--port 4173] [--stop]\nThe viewer listens on loopback only. It does not execute repository code.',
@@ -26,38 +25,63 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw new Error('Choose a port from 1024 to 65535.')
 const appPath = fileURLToPath(import.meta.url)
 const runtime = fileURLToPath(new URL('./.cache/', import.meta.url))
-const record = join(runtime, 'stack-to-source-' + port + '.json')
+const record = (number) => join(runtime, 'stack-to-source-' + number + '.json')
 function processStamp(pid) {
   // Use the kernel start time to distinguish a stale PID from a later process.
   const stat = readFileSync('/proc/' + pid + '/stat', 'utf8')
   return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
 }
+// Only use this installation's own live Linux process records. Never probe a
+// network port or take a path or process ID from a browser.
+function runningViewer(number) {
+  try {
+    const file = record(number)
+    const meta = lstatSync(file)
+    if (!meta.isFile() || meta.uid !== process.getuid() || meta.size > 512) return
+    const { pid, start } = JSON.parse(readFileSync(file, 'utf8'))
+    if (!Number.isSafeInteger(pid) || pid <= 1 || processStamp(pid) !== start) return
+    const proc = '/proc/' + pid
+    const root = readlinkSync(proc + '/cwd')
+    const args = readFileSync(proc + '/cmdline', 'utf8')
+      .split('\0')
+      .slice(0, -1)
+    if (
+      lstatSync(proc).uid !== process.getuid() ||
+      readlinkSync(proc + '/exe') !== process.execPath ||
+      !args[1] ||
+      resolve(root, args[1]) !== appPath
+    )
+      return
+    const { values } = parseArgs({ args: args.slice(2), options })
+    if (Number(values.port) !== number || values.stop || values.help) return
+    return { pid, title: values.repo ? basename(resolve(root, values.repo)) : undefined }
+  } catch {
+    // Stale processes and unreadable records are never candidates.
+  }
+}
+async function runningProjects() {
+  if (process.platform !== 'linux') return []
+  const projects = []
+  for (const file of await readdir(runtime).catch(() => [])) {
+    const number = Number(/^stack-to-source-([1-9]\d{3,4})\.json$/.exec(file)?.[1])
+    if (!Number.isInteger(number) || number === port || number < 1024 || number > 65535) continue
+    const viewer = runningViewer(number)
+    if (viewer?.title) projects.push({ title: viewer.title, port: number })
+  }
+  return projects.sort((a, b) => a.port - b.port)
+}
 if (opts.stop) {
   if (process.platform !== 'linux')
     throw new Error('Use Ctrl+C in the terminal where you started the viewer.')
+  const viewer = runningViewer(port)
   let running = false
-  try {
-    const { pid, start } = JSON.parse(readFileSync(record, 'utf8'))
-    if (Number.isSafeInteger(pid) && pid > 1 && processStamp(pid) === start) {
-      const proc = '/proc/' + pid
-      const args = readFileSync(proc + '/cmdline', 'utf8').split('\0')
-      const root = readlinkSync(proc + '/cwd')
-      const portIndex = args.indexOf('--port')
-      const actual =
-        portIndex >= 0
-          ? Number(args[portIndex + 1])
-          : Number(args.find((a) => a.startsWith('--port='))?.slice(7) || 4173)
-      if (
-        resolve(root, args[1]) === appPath &&
-        actual === port &&
-        readlinkSync(proc + '/exe') === process.execPath
-      ) {
-        process.kill(pid, 'SIGTERM')
-        running = true
-      }
+  if (viewer) {
+    try {
+      process.kill(viewer.pid, 'SIGTERM')
+      running = true
+    } catch (err) {
+      if (err.code !== 'ESRCH') throw err
     }
-  } catch (err) {
-    if (err.code !== 'ENOENT' && err.code !== 'ESRCH') throw err
   }
   console.log(
     running
@@ -160,12 +184,14 @@ const server = createServer(async (req, res) => {
       return send(403, 'Use this server directly on localhost.')
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405)
     const pathname = new URL(req.url, 'http://' + host).pathname
-    if (pathname === '/api/project') {
+    if (pathname === '/api/project' || pathname === '/api/viewers') {
       if (
         req.headers['x-stack-to-source-local'] !== '1' ||
         !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])
       )
         return send(403)
+      if (pathname === '/api/viewers')
+        return send(200, JSON.stringify(await runningProjects()), 'application/json; charset=utf-8')
       if (!folder && !extras.length) return send(204)
       activeScan ??= scan().finally(() => {
         activeScan = undefined
@@ -198,7 +224,7 @@ server.on('error', (e) => {
 server.listen(port, '127.0.0.1', () => {
   if (process.platform === 'linux') {
     mkdirSync(runtime, { recursive: true, mode: 0o700 })
-    writeFileSync(record, JSON.stringify({ pid: process.pid, start: processStamp(process.pid) }), {
+    writeFileSync(record(port), JSON.stringify({ pid: process.pid, start: processStamp(process.pid) }), {
       mode: 0o600,
     })
   }

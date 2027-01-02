@@ -21,6 +21,7 @@ type Resolution = {
   notes?: string[]
   gaps: string[]
   endpoint?: Endpoint
+  missingHandler?: boolean
   review?: Proof[]
 }
 
@@ -227,7 +228,10 @@ export class Deployments {
       }
     }
     if (!matches.length)
-      return stop('No matching HTTP handler was found for the forwarded method and path.')
+      return {
+        ...stop('No matching HTTP handler was found for the forwarded method and path.'),
+        missingHandler: !targets.length,
+      }
     if (matches.length !== 1)
       return stop('Several route declarations match. The handler is ambiguous.', routeRefs(matches))
     return { hops, notes, gaps, endpoint: matches[0] }

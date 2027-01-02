@@ -341,6 +341,40 @@ test('the renamed viewer still opens annotations from the original local preview
   await expect(page.getByText('Preserved connection', { exact: true })).toBeVisible()
 })
 
+test('open a running local project through the switcher or folder dialog', async ({ page, request }) => {
+  test.skip(process.platform !== 'linux', 'Linux process records')
+  const headers = { 'X-Stack-To-Source-Local': '1' }
+  expect((await request.get('/api/viewers')).status()).toBe(403)
+  expect(
+    (
+      await request.get('/api/viewers', { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } })
+    ).status(),
+  ).toBe(403)
+  expect(
+    (
+      await request.get('/api/viewers', { headers: { ...headers, Origin: 'https://example.invalid' } })
+    ).status(),
+  ).toBe(403)
+  const viewers = await (await request.get('/api/viewers', { headers })).json()
+  expect(viewers).toContainEqual({ title: 'marketplace', port: 47174 })
+  const url = 'http://127.0.0.1:47174/'
+  const siblings = await (await request.get(url + 'api/viewers', { headers })).json()
+  expect(siblings.some((v: { port: number }) => [47173, 47174].includes(v.port))).toBe(false)
+  await start(page)
+  await button(page, 'Switch project').click()
+  const link = page.getByRole('link', { name: /marketplace.*47174/i })
+  await expect(link).toHaveAttribute('href', url)
+  await page.keyboard.press('Escape')
+  await button(page, 'Open repository').click()
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  const opening = page.waitForEvent('popup')
+  await link.click()
+  const project = await opening
+  await expect(project.locator('.project-btn strong')).toHaveText('marketplace')
+  await expect(project.locator('.stats')).toContainText('19 files')
+  await expect(page.locator('.project-btn strong')).toHaveText('Orbit Store')
+})
+
 test('CLI repository and sidecar files, host checks and static asset allowlist', async ({
   page,
   request,

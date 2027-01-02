@@ -222,7 +222,8 @@ export function JourneyList({
   const items = filtered.filter(({ j }) => focus || !status || journeyStatus(j) === status)
   const showFilters =
     !focus &&
-    (model.journeys.length > 6 ||
+    (model.journeys.some((j) => journeyStatus(j) === 'conditional') ||
+      model.journeys.length > 6 ||
       new Set(model.journeys.map((j) => j.origin)).size > 1 ||
       new Set(model.journeys.map((j) => j.application)).size > 1)
   if (focus && !items.length) return null
@@ -311,6 +312,8 @@ export function JourneyList({
             </span>
             {journeyStatus(j) === 'partial' ? (
               <CircleAlert className="gap-mark" size={13} aria-label="Partial" />
+            ) : journeyStatus(j) === 'conditional' ? (
+              <Split size={14} aria-label="Conditional method" />
             ) : (
               <ChevronRight size={14} />
             )}
@@ -358,16 +361,73 @@ export function ProofCards({
     </button>
   ))
 }
-function Evidence({ hop, model, read }: { hop: Hop; model: Model; read: ViewProps['read'] }) {
+type EvidenceProps = { model: Model; read: ViewProps['read'] }
+
+function EvidenceFile({ refs, model, read }: EvidenceProps & { refs: Proof[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="proof-file" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <ChevronRight size={13} />
+        <span>{refs[0].file}</span>
+        <small>{refs.length}</small>
+      </summary>
+      {open && <ProofCards refs={refs} model={model} read={read} />}
+    </details>
+  )
+}
+function Evidence({ hop, model, read }: EvidenceProps & { hop: Hop }) {
+  // Keep the result and its immediate inputs visible. A calculation may
+  // have hundreds of references, so only render more code on demand.
+  const grouped = hop.kind === 'response' && hop.proof.length > 10
+  const visible = grouped ? hop.proof.slice(0, 4) : hop.proof
+  const files = new Map<string, Proof[]>()
+  for (const p of hop.proof.slice(visible.length)) {
+    if (!files.has(p.file)) files.set(p.file, [])
+    files.get(p.file)!.push(p)
+  }
   return (
     <div className="hop-proof">
       <p>{hop.detail}</p>
-      <ProofCards refs={hop.proof} model={model} read={read} />
+      <ProofCards refs={visible} model={model} read={read} />
+      {grouped && (
+        <>
+          <div className="section-label">More evidence by file</div>
+          {[...files].map(([file, refs]) => (
+            <EvidenceFile
+              key={file}
+              refs={refs.sort((a, b) => a.line - b.line)}
+              model={model}
+              read={read}
+            />
+          ))}
+        </>
+      )}
     </div>
   )
 }
+function methodOptions(j: Journey) {
+  const choices = new Map<string, number>()
+  j.branches.forEach((b, i) => {
+    if (b.when && !choices.has(b.when.method)) choices.set(b.when.method, i)
+  })
+  return [...choices].map(([method, index]) => {
+    const { condition, missingHandler } = j.branches[index].when!
+    const paths = j.branches.filter((b) => b.when?.method === method)
+    const count = paths.filter((b) => b.status === 'database').length
+    const outcome = missingHandler
+      ? 'No handler'
+      : paths.some((b) => b.status === 'partial')
+        ? 'Partial'
+        : count
+          ? count + ' table ' + (count === 1 ? 'path' : 'paths')
+          : 'Response'
+    return { method, condition, index, outcome }
+  })
+}
 export function journeyText({ journey, branch }: JourneyView) {
-  const { name, hops, gaps, review } = journey.branches[branch]
+  const selected = journey.branches[branch]
+  const { name, hops, gaps, review, when } = selected
   const reference = (p: Proof) => '   - ' + p.label + ' · ' + p.file + ':' + p.line
   return [
     journey.name + ' → ' + name,
@@ -376,11 +436,17 @@ export function journeyText({ journey, branch }: JourneyView) {
       origins[journey.origin],
       journey.application,
       statusLabel(journey.branches[branch]),
-      deploymentLabel(journey),
+      deploymentLabel(journey, selected),
     ]
       .filter(Boolean)
       .join(' · '),
-    ...journey.deploymentNotes,
+    ...(when
+      ? [
+          'Selected when ' + when.condition + '.',
+          ...methodOptions(journey).map((m) => m.method + ' when ' + m.condition + ' · ' + m.outcome),
+        ]
+      : []),
+    ...(when?.notes ?? journey.deploymentNotes),
     '',
     ...hops.flatMap((hop, i) => [
       i + 1 + '. ' + kinds[hop.kind][0] + ' · ' + hop.title,
@@ -417,7 +483,7 @@ export function JourneyPanel({
         ? 'Schema found'
         : hops.some((h) => h.kind === 'sql')
           ? 'SQL found'
-          : j.matched
+          : hops.some((h) => h.kind === 'handler')
             ? 'Handler found'
             : hops.some((h) => h.kind === 'service')
               ? 'Service found'
@@ -439,7 +505,9 @@ export function JourneyPanel({
           <CopyButton text={journeyText(view)} label="Copy journey references" />
         </div>
         <h2 title={j.name}>
-          <b className={'method ' + j.method}>{j.method}</b>
+          <b className={'method ' + (current.when?.method ?? j.method)}>
+            {current.when?.method ?? j.method}
+          </b>
           <span>{j.url}</span>
         </h2>
         {j.branches.length > 1 ? (
@@ -469,13 +537,33 @@ export function JourneyPanel({
           </label>
         ) : (
           <div className="one-branch">
-            <Database size={14} />
+            {current.status === 'response' ? <CodeXml size={14} /> : <Database size={14} />}
             {current.name}
           </div>
         )}
         <GuideControls playback={playback} kind="journey" index={index} count={hops.length} go={next} />
       </div>
       <div className="journey-body" ref={list}>
+        {current.when && (
+          <div className="method-options" role="group" aria-label="Conditional HTTP method">
+            {methodOptions(j).map((m) => (
+              <button
+                key={m.method}
+                aria-pressed={current.when?.method === m.method}
+                title={m.method + ' when ' + m.condition + ' · ' + m.outcome}
+                onClick={() => jump(j, -1, m.index)}
+              >
+                <b className={'method ' + m.method}>{m.method}</b>
+                <span>{m.condition}</span>
+                <small>{m.outcome}</small>
+              </button>
+            ))}
+            <p>
+              Objects and arrays are truthy. Values such as <code>false</code>, <code>null</code>,{' '}
+              <code>0</code> and <code>""</code> are falsy.
+            </p>
+          </div>
+        )}
         <EvidenceSummary
           key={j.id + ':' + branch}
           journey={j}
@@ -484,7 +572,7 @@ export function JourneyPanel({
           attach={attach}
         />
         {gaps.length > 0 ? (
-          <details className="journey-gaps" key={j.id + ':' + branch} open={index < 0}>
+          <details className="journey-gaps" key={'gaps:' + j.id + ':' + branch} open={index < 0}>
             <summary>
               <CircleAlert size={14} />
               Partial journey · {gaps.length} {gaps.length === 1 ? 'gap' : 'gaps'}
@@ -498,10 +586,12 @@ export function JourneyPanel({
                 <ProofCards model={model} read={read} refs={current.review} />
               </div>
             ) : null}
-            <button className="text-btn" onClick={attach}>
-              <Settings2 size={13} />
-              Attach configuration
-            </button>
+            {!current.when?.missingHandler && (
+              <button className="text-btn" onClick={attach}>
+                <Settings2 size={13} />
+                Attach configuration
+              </button>
+            )}
           </details>
         ) : null}
         <div className="journey-summary">

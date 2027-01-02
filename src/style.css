@@ -360,6 +360,8 @@ kbd {
   left: 0;
   right: auto;
   min-width: 220px;
+  max-height: min(70vh, 580px);
+  overflow-y: auto;
 }
 .popover {
   position: absolute;
@@ -384,7 +386,15 @@ kbd {
     opacity: 0.1;
   }
 }
-.popover button {
+.viewer {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.popover a.viewer {
+  display: flex;
+  align-items: center;
+}
+.popover :is(button, a.viewer) {
   gap: 9px;
   border-radius: 5px;
   justify-content: flex-start;
@@ -392,13 +402,13 @@ kbd {
   font-size: 12.5px;
   color: var(--copy);
 }
-.popover button > span {
+.popover :is(button, a.viewer) > span {
   max-width: 215px;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
 }
-.popover button:hover {
+.popover :is(button, a.viewer):hover {
   color: var(--text);
   background: var(--rollover, #29313e);
 }

@@ -47,9 +47,17 @@ export type Hop = {
 }
 export type Origin = 'browser' | 'test' | 'job' | 'client'
 export type Destination = 'database' | 'response' | 'partial'
+export type JourneyStatus = Destination | 'conditional'
 export type Deployment = 'configured' | 'unverified' | 'conflict'
 export type JourneyBranch = {
   status: Destination
+  when?: {
+    method: string
+    condition: string
+    missingHandler?: boolean
+    deployment: Deployment
+    notes: string[]
+  }
   name: string
   hops: Hop[]
   gaps: string[]
@@ -179,13 +187,27 @@ export function firstLine(text: string, offset: number) {
 }
 
 // Summary counts use requests, never individual JOINs or helper paths.
-// An incomplete sibling leaves the whole request partial.
-export function journeyStatus(j: Journey): Destination {
+// A method alternative without a route is explained only when its sibling
+// is traced. Missing evidence inside a real route always remains partial.
+export function journeyStatus(j: Journey): JourneyStatus {
+  if (j.branches.some((b) => b.when)) {
+    const traced = j.branches.some((b) => b.status !== 'partial')
+    return traced && j.branches.every((b) => b.when && (b.status !== 'partial' || b.when.missingHandler))
+      ? 'conditional'
+      : 'partial'
+  }
   if (!j.branches.length || j.branches.some((b) => b.status === 'partial')) return 'partial'
   return j.branches.some((b) => b.status === 'database') ? 'database' : 'response'
 }
 export function journeyCounts(journeys: Journey[]) {
-  const counts = { database: 0, response: 0, partial: 0 }
-  for (const j of journeys) counts[journeyStatus(j)]++
+  const counts: Record<Destination, number> & { conditional?: number } = {
+    database: 0,
+    response: 0,
+    partial: 0,
+  }
+  for (const j of journeys) {
+    const status = journeyStatus(j)
+    counts[status] = (counts[status] ?? 0) + 1
+  }
   return counts
 }
