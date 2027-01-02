@@ -6,9 +6,12 @@ function key() {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
-function database() {
+function database(preferences: boolean) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('stack-to-source-folders', 1)
+    const req = indexedDB.open(
+      preferences ? 'stack-to-source-preferences' : 'stack-to-source-folders',
+      1,
+    )
     req.onupgradeneeded = () => req.result.createObjectStore('identities')
     req.onerror = () => reject(Error('Storage is unavailable. Use a private session.'))
     req.onsuccess = () => resolve(req.result)
@@ -26,8 +29,13 @@ async function save(db: IDBDatabase, id: string, folder?: FolderHandle) {
 }
 // Names alone are ambiguous. Only reuse an opt-in index for the same entry.
 // A reopened project always starts with an explicit picker grant.
-export async function folderIdentity(folder: FolderHandle) {
-  const db = await database()
+// Keep resource preferences independent from the saved index. Clearing one
+// must not lose the key needed to reopen or clear the other.
+export async function folderIdentity(
+  folder: FolderHandle,
+  options: { preferences?: boolean; lookup?: boolean } = {},
+) {
+  const db = await database(!!options.preferences)
   try {
     const entries = await new Promise<[string, FolderHandle][]>((resolve, reject) => {
       const out: [string, FolderHandle][] = []
@@ -44,6 +52,7 @@ export async function folderIdentity(folder: FolderHandle) {
       }
     })
     for (const [id, handle] of entries) if (await folder.isSameEntry(handle)) return id
+    if (options.lookup) return undefined
     const id = key()
     await save(db, id, folder)
     return id
@@ -51,8 +60,8 @@ export async function folderIdentity(folder: FolderHandle) {
     db.close()
   }
 }
-export async function forgetIdentity(id: string) {
-  const db = await database()
+export async function forgetIdentity(id: string, preferences = false) {
+  const db = await database(preferences)
   try {
     await save(db, id)
   } finally {

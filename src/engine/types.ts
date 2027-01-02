@@ -1,3 +1,4 @@
+import type { Assessment, Monitor, Survey } from './planning'
 import type { Category, EngineOptions, NodeType } from './options'
 import type { Journey, JourneyStatus, Origin, Relation, Role, SymbolType } from '../model'
 
@@ -9,11 +10,30 @@ export type EngineRequest = {
   title: string
   options: EngineOptions
   handle?: FolderHandle
+  repositoryId?: string
+  custom?: boolean
+  restart?: boolean
 }
-export type Phase = 'idle' | 'inventory' | 'indexing' | 'linking' | 'journeys' | 'ready' | 'error'
+export type Phase =
+  | 'idle'
+  | 'inventory'
+  | 'assessment'
+  | 'indexing'
+  | 'linking'
+  | 'analysis'
+  | 'journeys'
+  | 'mapping'
+  | 'ready'
+  | 'error'
 export type Status = {
   title: string
   phase: Phase
+  reviewPending: boolean
+  assessment?: Assessment
+  survey: Survey
+  monitor: Monitor
+  running: number
+  step?: { done: number; total: number; unit: string }
   paused: boolean
   active: boolean
   epoch: number
@@ -21,6 +41,7 @@ export type Status = {
   discovering: boolean
   overrides: string[]
   memory: number
+  indexBytes?: number
   elapsed: number
   error?: string
   count: Record<

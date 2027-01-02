@@ -184,9 +184,22 @@ Right-click an entry under **Files** or use its **•••** menu. **Include in
 
 Common sensitive paths such as `.env` files, key files, secret names and `.git` contents stay out of automatic analysis, even in Complete. To read a protected file, open it in **Files** and choose **Reveal this file**. Recognized binaries, symlinks reported by the filesystem and special files have metadata only. Inaccessible entries and files that change during a read may need a refresh. Hidden files can contain sensitive information. Filename checks cannot detect every credential in source or configuration.
 
+### Review the indexing plan
+
+**Finding files** shows the folders being scanned, file and folder counts, the discovery rate and time spent working. The number of files is unknown during this walk. The animation follows the device's reduced-motion preference. You can pause or cancel. The engine reads metadata during discovery and uses that same inventory for analysis.
+
+**Repository assessment** opens before source analysis by default. Check the file counts, size in scope, largest supported file and available resources. The browser skips size checks for excluded files, so **Known size** covers only the files measured. The table reports memory and CPU capacity visible to the engine and free space for the index and temporary files. In WSL these are the Linux environment's figures. Windows can have different limits.
+
+- **Lightweight** leaves more capacity for other applications. **Balanced** is the usual recommendation. **Performance** can use a larger memory budget and more workers when the machine has room.
+- Choose **Start with recommended settings** to accept the plan. Select another preset or expand **Advanced settings** for a custom memory budget and worker count. The disk estimate includes room for temporary work and takes previous index size and reuse into account. Actual requirements vary with the code.
+- **Always ask before indexing** applies when opening a repository. **Use recommended settings automatically** skips the review when the plan fits. Missing measurements or resource pressure bring the review back. Refreshes within an approved session keep its settings.
+- **Remember settings for this repository** saves the selected memory budget and worker count in this browser. They take precedence over automatic suggestions. The browser matches a picked folder by its handle, even when two folders have the same name. Remembering a budget stores a handle in IndexedDB independently of saving an index. Choose the scope and whether to save the index each time.
+- Use **Restore defaults** and confirm the plan or apply the settings to return to manual review and forget the current repository's budget. To remove a saved index, use its separate clear action.
+
 ### Explore while indexing
 
-- Open the status button under the toolbar for progress, coverage, server memory, **Pause**, **Resume** and **Refresh index**. A pause takes effect between batches. Results are provisional while work continues.
+- Follow indexing, linking, journey discovery and map preparation. Percentages describe the current stage when its total is known. **Minimize** lets you explore provisional results. Select the progress indicator under the toolbar to return. **Pause** and **Resume** take effect between batches. **Cancel** ends the session. An existing saved index may need a refresh after cancellation.
+- Once ready, open the status button for coverage, resource adjustments, estimated and actual index size, and **Refresh index**.
 - **Files** searches the whole index. Select **Paths**, **Symbols** or **References** to look for names, imports, exports, calls, routes and table references. Open a result to read it. **Map** shows the folder or nearby connections for a file.
 - **Services** lists detected services and technology signals. Double-click a folder on the map to open it. The house and back buttons in the index bar return to the root or previous view. Use **More** for wide folders. **View source references** under a grouped connection opens individual links.
 - **Journeys** lists requests across the index. Choose one to load its evidence, then use the ordinary steps or **Play journey**. The engine fetches visible source and preloads nearby steps into a bounded browser cache. The browser-to-database count requires static evidence for every required step of a browser request. Test requests and other clients are counted separately.
@@ -194,9 +207,11 @@ Common sensitive paths such as `.env` files, key files, secret names and `.git` 
 
 ### Resources and storage
 
-**Engine settings** starts at 1,024 MiB and two analysis workers. Use 256–8,192 MiB and one to eight workers, allowing at least 128 MiB per worker. The budget guides SQLite cache size, analysis groups and worker heaps. It is a working target. The reported memory is the resident size of the local server process including its workers and other sessions. Browser memory is separate.
+**Engine settings** accepts 256–8,192 MiB and one to eight workers, allowing at least 128 MiB per worker. The planner uses the file sizes, work in scope and available capacity to recommend a working target. This guides SQLite cache size, analysis groups and worker heaps. The server can use more RAM than the target. Reported server RAM includes its workers and other sessions. Browser memory is separate.
 
-Supported files receive full-file analysis up to 1 MiB at the default budget. The threshold scales from 256 KiB to 4 MiB with the budget. With streaming enabled, larger text files are scanned in 128 KiB blocks for line positions and opened in pages of up to 256 KiB. Use **Previous page**, **Next page** or enter a line number. Search and copy apply to the current page. Oversized files have no full syntax tree or journey analysis. Unknown text formats can be browsed without language-specific analysis.
+When available memory or disk space runs low, the engine limits concurrent workers and reduces batch sizes. Critical pressure pauses new work at a batch boundary. After capacity recovers, the engine restores the approved limits. A manual pause stays in effect until you resume. Large individual files and work already in progress can still affect the machine.
+
+With a 1,024 MiB budget, supported files receive full-file analysis up to 1 MiB. The threshold scales from 256 KiB to 4 MiB with the budget. With streaming enabled, larger text files are scanned in 128 KiB blocks for line positions and opened in pages of up to 256 KiB. Use **Previous page**, **Next page** or enter a line number. Search and copy apply to the current page. Oversized files have no full syntax tree or journey analysis. Unknown text formats can be browsed without language-specific analysis.
 
 The engine uses a local SQLite index and isolated parsing workers. Refresh checks the inventory and file versions, reuses unchanged file facts and recomputes affected groups of related files. A changed group can require reading its unchanged neighbors again. **Refresh automatically** checks 30 seconds after a scan finishes. **Find journeys in the background** is on by default. If you turn it off, use **Journeys → Find journeys now** when ready.
 
@@ -204,7 +219,7 @@ For very large systems the engine analyzes bounded groups of application and tes
 
 **Private sessions** use a temporary index. **End session** closes it. Closing the tab also requests cleanup and the server expires abandoned sessions. **Save index on this computer** opts into reuse at `~/.cache/stack-to-source/`. The browser picker also stores a folder handle in IndexedDB to identify the same location after you select it again. Saved metadata includes paths, file versions, symbols, labels, relationships and journey evidence. It can be sensitive even though the index omits source file bodies. Use **Engine settings → Clear saved index** while that saved index is open to remove it and restart privately. Switching to private mode alone leaves an existing saved index intact.
 
-For command-line setup, combine `--large --repo PATH` with `--scope application|extended|dependencies|complete`, `--memory 1024`, `--workers 2`, `--persist`, `--watch`, `--no-stream` or `--no-journeys`. Settings applied in the browser restart that session. The next server launch uses its command-line options.
+For command-line setup, combine `--large --repo PATH` with `--scope application|extended|dependencies|complete`, `--memory 1024`, `--workers 2`, `--persist`, `--watch`, `--no-stream` or `--no-journeys`. Explicit command-line memory or worker settings preselect a custom budget and take precedence over remembered values. Applying settings from an open index restarts the session with the chosen limits.
 
 ## Navigation
 

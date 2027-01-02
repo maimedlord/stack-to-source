@@ -1,6 +1,10 @@
 import { BrowserFolder, folderIdentity, forgetIdentity, type Pull } from './browser'
 import { defaultReadSize } from './options'
+import type { Budget } from './planning'
+import { getApproval, getBudget, hasBudgets, setApproval, setBudget, type Approval } from './preferences'
 import type { EngineRequest, Entry, Position, SourcePage, Status } from './types'
+
+export class SessionEnded extends Error {}
 
 async function post<T>(action: string, args: unknown, key?: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/engine', {
@@ -19,6 +23,7 @@ async function post<T>(action: string, args: unknown, key?: string, signal?: Abo
   if (!response.headers.get('content-type')?.includes('application/json'))
     throw Error('Start the built local viewer to use the large repository engine.')
   const value = await response.json()
+  if (response.status === 410) throw new SessionEnded(value.error)
   if (!response.ok || (value.error && value.phase === undefined))
     throw Error(value.error || 'The local engine is unavailable.')
   return value as T
@@ -29,6 +34,10 @@ export class EngineClient {
   config: EngineRequest
   private key?: string
   private identity?: string
+  private budgetId?: string
+  remembered = false
+  custom = false
+  approval = getApproval()
   private bridge?: BrowserFolder
   private controller = new AbortController()
   private waiting = new Map<string, Promise<SourcePage>>()
@@ -37,6 +46,8 @@ export class EngineClient {
   private running = 0
   private queue: (() => void)[] = []
   private epoch = 0
+  private requestNumber = 0
+  private lastStatus = 0
   status!: Status
   constructor(config: EngineRequest) {
     this.config = config
@@ -49,18 +60,48 @@ export class EngineClient {
     if (handle) {
       this.bridge = new BrowserFolder(handle)
       if (options.persist) this.identity = await folderIdentity(handle)
-    }
+      if (hasBudgets() && typeof handle.isSameEntry === 'function') {
+        try {
+          this.budgetId = await folderIdentity(handle, { preferences: true, lookup: true })
+        } catch {
+          /* Saved preferences are optional. */
+        }
+      }
+    } else this.budgetId = this.config.repositoryId
+    const saved = getBudget(this.budgetId)
+    this.remembered = !!saved
+    this.custom = !!(this.config.custom || this.config.restart || saved)
     const { key, status } = await post<{ key: string; status: Status }>('open', {
       mode: handle ? 'picker' : 'local',
       title,
-      options,
-      identity: this.identity,
+      options: this.config.custom || this.config.restart ? options : { ...options, ...saved },
+      custom: this.custom,
+      approval: this.config.restart ? 'manual' : this.approval,
+      identity: handle && options.persist ? this.identity : undefined,
     })
     this.key = key
+    if (!status.monitor || !status.survey) {
+      await this.close().catch(() => {})
+      throw Error('Restart the local Stack to Source server to use repository assessment.')
+    }
     this.status = status
     window.addEventListener('pagehide', this.unload)
     if (handle) void this.pump()
     return this
+  }
+  async preferences(approval: Approval, remember: boolean, budget: Budget) {
+    const { handle } = this.config
+    if (remember && !this.budgetId && handle)
+      this.budgetId = await folderIdentity(handle, { preferences: true })
+    if (remember && !this.budgetId) throw Error('This folder cannot be remembered.')
+    if (this.budgetId) setBudget(this.budgetId, remember ? budget : undefined)
+    if (!remember && this.remembered && handle && this.budgetId) {
+      await forgetIdentity(this.budgetId, true)
+      this.budgetId = undefined
+    }
+    this.remembered = remember
+    setApproval(approval)
+    this.approval = approval
   }
   private unload = () => {
     void this.close().catch(() => {})
@@ -87,7 +128,8 @@ export class EngineClient {
           error = true
         }
         await this.request('supply', { io: msg.io, value, error })
-      } catch {
+      } catch (e) {
+        if (e instanceof SessionEnded) return
         if (!this.closed) await new Promise((r) => setTimeout(r, 900))
       }
     }
@@ -96,7 +138,10 @@ export class EngineClient {
     return post<T>(action, args, this.key, this.controller.signal)
   }
   async control(action: string, args: object = {}) {
+    const n = ++this.requestNumber
     const status = await this.request<Status>(action, args)
+    if (n < this.lastStatus) return this.status
+    this.lastStatus = n
     if (status.epoch !== this.status.epoch) this.clear()
     return (this.status = status)
   }

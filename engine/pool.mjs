@@ -42,6 +42,13 @@ export class Parser {
       w.postMessage({ task, inputs, title, journeys })
     })
   }
+  release() {
+    if (!this.busy && this.worker) {
+      const spare = this.worker
+      this.worker = undefined
+      void spare.terminate()
+    }
+  }
   async close() {
     this.closed = true
     await this.worker?.terminate()

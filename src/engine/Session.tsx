@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '../ui/Dialogs'
 import type { Model } from '../model'
-import { type EngineClient, describeError } from './client'
+import { type EngineClient, describeError, SessionEnded } from './client'
 import { EngineContext } from './context'
 import { projectMap } from './map'
 import { EnginePanel } from './Panel'
+import { Scan } from './Scan'
+import { Assessment } from './Assessment'
 import { IndexedReader } from './Reader'
 import type { EngineOptions } from './options'
 import type { EngineTab, Entry, MapData, ViewOptions } from './types'
@@ -30,8 +32,16 @@ type Props = {
 
 export function Session({ client, children, report, restart, leave }: Props) {
   const [status, setStatus] = useState(client.status)
+  const [connection, setConnection] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [tab, open] = useState<EngineTab>()
+  const [expanded, expand] = useState(true)
+  const scanning = status.active && (expanded || status.reviewPending)
+  const minimize = () => expand(false)
+  function cancel() {
+    void client.close().catch((err) => report(describeError(err)))
+    leave()
+  }
   const [reader, setReader] = useState<{ file: Entry; line?: number }>()
   const [scene, setScene] = useState<Scene>(() => ({
     model: projectMap(status.title, initial, {}),
@@ -76,12 +86,18 @@ export function Session({ client, children, report, restart, leave }: Props) {
       try {
         const state = await client.control('status')
         if (!live) return
+        setConnection('')
         setStatus(state)
-        const firstInventory = state.phase === 'inventory' && state.epoch === 1
+        if (!state.active) expand(false)
+        if (state.phase === 'error' && last.current !== state.epoch + ':error') {
+          last.current = state.epoch + ':error'
+          open('progress')
+        }
+        const firstInventory = state.phase === 'inventory' && !state.reviewPending && state.epoch === 1
         const available = state.count.discovered + state.count.folders
         const key = state.epoch + ':' + state.phase + (firstInventory && available ? ':visible' : '')
         // Avoid resetting the camera for an unchanged automatic refresh.
-        if (last.current !== key) {
+        if (last.current !== key && !state.reviewPending) {
           if (
             !last.current ||
             (!Object.keys(current.current).length &&
@@ -97,9 +113,24 @@ export function Session({ client, children, report, restart, leave }: Props) {
           }
           last.current = key
         }
-        timer = window.setTimeout(poll, state.active ? 550 : 3000)
+        timer = window.setTimeout(
+          poll,
+          state.phase === 'assessment'
+            ? 1400
+            : state.phase === 'inventory'
+              ? 260
+              : state.active
+                ? 450
+                : 3000,
+        )
       } catch (e) {
-        if (live && !client.closed) report(describeError(e))
+        if (!live || client.closed) return
+        if (e instanceof SessionEnded) {
+          setConnection(describeError(e))
+          return
+        }
+        setConnection('Progress updates interrupted. Reconnecting to the local engine…')
+        timer = window.setTimeout(poll, 1800)
       }
     }
     void poll()
@@ -126,8 +157,11 @@ export function Session({ client, children, report, restart, leave }: Props) {
         view: scene.view,
         page: scene.page,
         tab,
-        hasOverlay: !!tab || !!reader,
-        open,
+        hasOverlay: !!tab || !!reader || scanning,
+        open: (target) => {
+          if (target === 'progress' && status.active && !tab) expand(true)
+          else open(target)
+        },
         navigate,
         back: stack.current.length ? () => navigate(stack.current.pop()!, true) : undefined,
         read: (file, line) => setReader({ file, line }),
@@ -139,9 +173,46 @@ export function Session({ client, children, report, restart, leave }: Props) {
       }}
     >
       {children(scene)}
-      {tab && (
+      {scanning && (
+        <Dialog
+          key={status.phase === 'assessment' ? 'review' : 'progress'}
+          label={status.phase === 'assessment' ? 'Repository assessment' : 'Repository progress'}
+          extra={'eng-scan' + (status.phase === 'assessment' ? ' assessing' : '')}
+          close={status.reviewPending ? cancel : minimize}
+        >
+          {connection && (
+            <div role="alert" className="eng-error">
+              {connection}
+            </div>
+          )}
+          {status.phase === 'assessment' ? (
+            <Assessment
+              status={status}
+              client={client}
+              cancel={cancel}
+              approve={async (budget, acceptWarnings) => {
+                const state = await client.control('approve', {
+                  ...budget,
+                  epoch: status.epoch,
+                  acceptWarnings,
+                })
+                setStatus(state)
+                setRefresh((n) => n + 1)
+              }}
+            />
+          ) : (
+            <Scan cancel={cancel} minimize={status.reviewPending ? undefined : minimize} />
+          )}
+        </Dialog>
+      )}
+      {connection && !scanning && (
+        <div role="alert" className="toast panel">
+          {connection}
+        </div>
+      )}
+      {tab && !scanning && (
         <Dialog label="Repository index" extra="eng-dialog" close={() => open(undefined)}>
-          <EnginePanel restart={restart} leave={leave} />
+          <EnginePanel restart={restart} leave={cancel} />
         </Dialog>
       )}
       {reader && (

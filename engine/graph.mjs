@@ -74,6 +74,11 @@ function target(store, path, spec) {
 async function imports(engine) {
   const { store } = engine
   if (!engine.dirty) return
+  engine.step = {
+    done: 0,
+    total: store.sql("SELECT count(*) AS n FROM refs WHERE kind='import'").get().n,
+    unit: 'imports',
+  }
   store.db.exec('DELETE FROM edges WHERE unit IS NULL')
   const put = store.sql("INSERT INTO edges VALUES(?,?,'imports',?,?,0,0,NULL,?)")
   const select = store.sql(
@@ -90,6 +95,7 @@ async function imports(engine) {
         if (to && to !== r.file) put.run(r.file, to, r.line, r.name, r.file)
       }
     })
+    engine.step.done += rows.length
     await engine.yieldJob()
   }
 }
@@ -101,6 +107,7 @@ async function* windows(engine) {
   const maxFiles = Math.min(3200, Math.max(300, Math.floor(options.memory * 1.6)))
   const where = analyzed + " AND tag IN ('source','extra')"
   const totals = store.sql('SELECT count(*) AS n,sum(bytes) AS bytes FROM entries WHERE ' + where).get()
+  engine.step = { done: 0, total: totals.n, unit: 'source files' }
   const split = totals.n > maxFiles || totals.bytes > budget
   const limit = split ? Math.floor(maxFiles * 0.64) : maxFiles
   const size = split ? budget * 0.64 : budget
@@ -183,9 +190,9 @@ async function readInputs(engine, files) {
   for (let index = 0; index < files.length;) {
     const requests = []
     let bytes = 0
-    while (index < files.length && requests.length < 24) {
+    while (index < files.length && requests.length < engine.monitor.batch) {
       const file = files[index]
-      if (bytes && bytes + file.bytes > 1024 * 1024) break
+      if (bytes && bytes + file.bytes > (engine.monitor.reduced ? 262144 : 1048576)) break
       bytes += file.bytes
       requests.push({ path: file.path, version: file.version, at: 0, max: file.bytes })
       index++
@@ -319,6 +326,7 @@ async function aggregate(engine) {
         add({ ...r, n: 1 })
       }
     })
+    engine.step.done += rows.length
     await engine.yieldJob()
   }
 }
@@ -344,12 +352,14 @@ export async function graph(engine) {
   engine.phase = 'linking'
   await imports(engine)
   await engine.yieldJob()
-  engine.phase = engine.discover ? 'journeys' : 'linking'
+  engine.phase = engine.discover ? 'journeys' : 'analysis'
+  engine.step = undefined
   const parser = new Parser(Math.floor(options.memory * 0.63))
   engine.workers.add(parser)
   try {
     for await (const window of windows(engine)) {
       await analyzeWindow(engine, parser, window)
+      engine.step.done += window.own.size
       if (performance.now() - (engine.lastTotals ?? 0) > 800) {
         totals(engine)
         engine.lastTotals = performance.now()
@@ -361,6 +371,12 @@ export async function graph(engine) {
     engine.workers.delete(parser)
   }
   const stale = store.sql('DELETE FROM units WHERE seen<>?').run(epoch).changes
-  if (stale || engine.count.windows || engine.dirty) await aggregate(engine)
+  engine.phase = 'mapping'
+  engine.step = { done: 0, total: 0, unit: 'connections' }
+  if (stale || engine.count.windows || engine.dirty) {
+    engine.step.total = store.sql('SELECT count(*) AS n FROM edges WHERE src<>dst').get().n
+    await engine.yieldJob()
+    await aggregate(engine)
+  }
   totals(engine)
 }

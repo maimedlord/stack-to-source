@@ -1,7 +1,9 @@
 import { setImmediate as nextTick, setTimeout as delay } from 'node:timers/promises'
 import { engineOptions } from '../src/engine/options.ts'
 import { Store } from './store.mjs'
-import { inventory, indexFiles } from './inventory.mjs'
+import { machineProbe, ResourceMonitor } from './resources.mjs'
+import { assess, concerns } from '../src/engine/planning.ts'
+import { inventory, prepareSizes, indexFiles } from './inventory.mjs'
 import { graph } from './graph.mjs'
 import { sourcePage } from './source.mjs'
 import { catalog, view, journeyList, architecture, connections } from './view.mjs'
@@ -43,13 +45,31 @@ function counts() {
 // All writes belong to one coordinator. No transaction is held across an
 // await. The host stays responsive to browser reads, cancellation and pause.
 export class Engine {
-  constructor({ io, title, options, file, watchMs = 30000 }) {
+  constructor({
+    io,
+    title,
+    options,
+    file,
+    watchMs = 30000,
+    approval = 'manual',
+    custom = false,
+    probe,
+    sampleMs,
+  }) {
     this.options = engineOptions(options)
     this.io = io
     this.title = title
     this.watchMs = watchMs
     if (this.options.persist && !file) throw Error('A saved index location is required.')
     this.store = new Store(this.options.persist ? file : '', this.options.memory)
+    this.monitor = new ResourceMonitor(
+      probe ?? machineProbe(this.options.persist ? file : undefined),
+      sampleMs,
+    )
+    this.approval = approval
+    this.custom = custom
+    this.reviewPending = approval !== 'manual'
+    this.startTime = Date.now()
     this.epoch = Number(this.store.get('epoch') || 0)
     this.discover = this.options.journeys
     this.overrides = this.store
@@ -66,19 +86,50 @@ export class Engine {
   get active() {
     return !['ready', 'error', 'idle'].includes(this.phase)
   }
+  // Only count time spent working. An approval dialog can stay open for
+  // minutes and must not distort elapsed time or the discovery rate.
+  updateClock() {
+    const waiting = this.paused || this.monitor.blocked || this.phase === 'assessment'
+    if (waiting) this.heldAt ??= Date.now()
+    else if (this.heldAt !== undefined) {
+      this.startTime += Date.now() - this.heldAt
+      this.heldAt = undefined
+    }
+  }
+  sample(force = false) {
+    const monitor = this.monitor
+    if (!monitor.poll(force)) return
+    this.updateClock()
+    if (monitor.reduced) {
+      // Return idle parser heaps to the OS. Active batches finish normally.
+      for (const p of this.workers) p.release()
+      this.store.db.exec('PRAGMA shrink_memory')
+    }
+  }
   async yieldJob() {
     if (this.closed) throw Error('Session closed.')
     if (performance.now() - this.lastYield > 22) {
       await nextTick()
       this.lastYield = performance.now()
     }
-    while (this.paused && !this.closed) await delay(80)
+    this.sample()
+    if (this.monitor.blocked) for (const worker of this.workers) worker.release()
+    while ((this.paused || this.monitor.blocked) && !this.closed) {
+      await delay(100)
+      this.sample()
+    }
     if (this.closed) throw Error('Session closed.')
   }
   status() {
     return {
       title: this.title,
       phase: this.phase,
+      reviewPending: this.reviewPending,
+      survey: this.survey,
+      assessment: this.assessment,
+      monitor: this.monitor.snapshot(this.options.workers),
+      step: this.step,
+      running: [...this.workers].filter((p) => p.busy).length,
       paused: this.paused,
       active: this.active,
       epoch: this.epoch,
@@ -88,8 +139,49 @@ export class Engine {
       overrides: this.overrides,
       memory: Math.round(process.memoryUsage.rss() / 1048576),
       error: this.error,
-      elapsed: Math.max(0, (this.end ?? Date.now()) - this.startTime),
+      elapsed: Math.max(0, (this.heldAt ?? this.end ?? Date.now()) - this.startTime),
+      indexBytes: this.indexBytes,
     }
+  }
+  // The inventory is already in SQLite. This checkpoint holds neither a
+  // transaction nor an analyzer while the user considers the plan.
+  async review() {
+    if (this.closed) throw Error('Session closed.')
+    this.sample(true)
+    const bytes = this.store.size()
+    const prior = Number(this.store.get('indexBytes')) || null
+    this.assessment = assess(
+      this.survey,
+      this.count.eligible,
+      this.monitor.capacity,
+      bytes / 1048576,
+      prior ? prior / 1048576 : null,
+      this.count.reused,
+    )
+    if (!this.reviewPending) return
+    const plan = this.assessment
+    const proposed = this.custom ? this.options : plan.presets[plan.recommended]
+    if (
+      this.approval === 'auto' &&
+      !this.monitor.reduced &&
+      !concerns(this.monitor.capacity, plan, proposed).length
+    ) {
+      this.applyBudget(proposed)
+      return
+    }
+    this.phase = 'assessment'
+    this.updateClock()
+    await new Promise((resolve) => {
+      this.continue = resolve
+    })
+    this.continue = undefined
+    if (this.closed) throw Error('Session closed.')
+  }
+  applyBudget({ memory, workers }) {
+    const next = engineOptions({ ...this.options, memory, workers })
+    this.store.setBudget(next.memory)
+    this.options = next
+    this.reviewPending = false
   }
   start() {
     if (this.active || this.closed) throw Error('Wait for the current index to finish.')
@@ -97,7 +189,26 @@ export class Engine {
     this.phase = 'inventory'
     this.paused = false
     this.count = counts()
+    this.assessment = undefined
+    this.indexBytes = undefined
+    this.step = undefined
+    this.survey = {
+      files: 0,
+      source: 0,
+      dependencies: 0,
+      generated: 0,
+      bytes: 0,
+      unknown: 0,
+      scopedBytes: 0,
+      largest: 0,
+      largestSource: 0,
+      parseBytes: 0,
+      path: '',
+      branches: [],
+    }
     this.startTime = Date.now()
+    this.heldAt = undefined
+    this.updateClock()
     this.end = undefined
     this.error = undefined
     this.failure = undefined
@@ -121,24 +232,52 @@ export class Engine {
   }
   async scan() {
     const { store, count } = this
+    await this.yieldJob()
     const clean = store.get('clean') === 'yes'
     store.put('clean', 'no')
     store.put('epoch', this.epoch)
     await inventory(this)
+    await this.review()
     this.phase = 'indexing'
+    await this.yieldJob()
+    await prepareSizes(this)
     await indexFiles(this)
     this.dirty = !clean || !!(count.changed || count.removed || count.errors)
     await graph(this)
+    this.indexBytes = store.size()
+    store.put('indexBytes', this.indexBytes)
     store.put('clean', 'yes')
     this.phase = 'ready'
   }
   async request(action, args = {}) {
     if (this.closed) throw Error('Session closed.')
+    if (
+      this.reviewPending &&
+      !(action === 'refresh' && this.phase === 'error') &&
+      !['status', 'pause', 'approve'].includes(action)
+    )
+      throw Error('Review the repository assessment before opening files.')
     switch (action) {
       case 'status':
+        if (this.active) this.sample()
         return this.status()
+      case 'approve': {
+        if (this.phase !== 'assessment' || !this.continue || args.epoch !== this.epoch)
+          throw Error('This assessment is no longer waiting for approval.')
+        this.sample(true)
+        const next = engineOptions({ ...this.options, memory: args.memory, workers: args.workers })
+        const warnings = concerns(this.monitor.capacity, this.assessment, next)
+        if (warnings.length && args.acceptWarnings !== true)
+          throw Error('Available resources changed. Check the updated estimate before continuing.')
+        this.applyBudget(next)
+        this.phase = 'indexing'
+        this.updateClock()
+        this.continue()
+        return this.status()
+      }
       case 'pause':
-        this.paused = this.active && args.paused === true
+        this.paused = this.active && this.phase !== 'assessment' && args.paused === true
+        this.updateClock()
         return this.status()
       case 'refresh':
         return this.start()
@@ -183,6 +322,7 @@ export class Engine {
   async close() {
     if (this.closed) return
     this.closed = true
+    this.continue?.()
     clearTimeout(this.timer)
     await Promise.allSettled([...this.workers].map((w) => w.close()))
     await this.job

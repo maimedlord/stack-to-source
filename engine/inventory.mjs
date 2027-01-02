@@ -1,19 +1,19 @@
 import { eligible, language } from '../src/analysis/filter.ts'
-import { category, inScope, parseLimit, validPart } from '../src/engine/options.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { category, inScope, parseLimit, protectedPath, validPart } from '../src/engine/options.ts'
 import { binary, checkRead, streamFile, textLines } from './source.mjs'
 import { Parser } from './pool.mjs'
 
 const retry = new Set(['pending', 'changed', 'unavailable', 'failed', 'working'])
-function classify(kind, tag, included, size, options) {
+function classify(kind, tag, included) {
   if (kind !== 'file') return kind
   if (tag === 'protected') return 'protected'
   if (!included) return 'excluded'
-  if (size > parseLimit(options.memory) && !options.stream) return 'oversized'
   return 'pending'
 }
 
 function register(engine, parent, rows) {
-  const { store, epoch, count, options } = engine
+  const { store, epoch, count, options, survey } = engine
   const old = store.sql('SELECT id,kind,version,state,included,bytes,tag FROM entries WHERE path=?')
   const insert = store.sql(
     'INSERT INTO entries(path,parent,name,kind,tag,included,bytes,version,seen,state,lang) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -41,7 +41,8 @@ function register(engine, parent, rows) {
       continue
     }
     const dir = kind === 'dir'
-    const tag = category(path, dir, eligible(name))
+    const supported = eligible(name)
+    const tag = category(path, dir, supported)
     const included = Number(
       tag !== 'protected' &&
         (inScope(tag, options.scope) ||
@@ -51,15 +52,34 @@ function register(engine, parent, rows) {
       count.errors++
       continue
     }
-    const state = classify(kind, tag, included, bytes, options)
+    const state = classify(kind, tag, included)
     const prev = engine.fresh ? null : old.get(path)
-    if (dir) count.folders++
-    else {
+    if (dir) {
+      count.folders++
+      if (!parent.id && tag !== 'protected' && survey.branches.length < 4) survey.branches.push(name)
+    } else {
       count.discovered++
-      if (kind === 'file' && included) count.eligible++
+      if (kind === 'file') {
+        survey.files++
+        if (tag === 'source') survey.source++
+        if (tag === 'dependency') survey.dependencies++
+        if (tag === 'generated') survey.generated++
+        if (bytes < 0) survey.unknown++
+        else {
+          survey.bytes += bytes
+          survey.largest = Math.max(survey.largest, bytes)
+        }
+        if (included) {
+          count.eligible++
+          survey.scopedBytes += bytes
+          if (supported) {
+            survey.largestSource = Math.max(survey.largestSource, bytes)
+            survey.parseBytes += Math.min(bytes, 4194304)
+          }
+        }
+      }
       if (state === 'protected') count.protected++
       if (state === 'excluded') count.excluded++
-      if (state === 'oversized') count.oversized++
       if (state === 'link' || state === 'special') count.metadata++
     }
     if (
@@ -72,16 +92,16 @@ function register(engine, parent, rows) {
           prev.bytes === bytes &&
           !retry.has(prev.state) &&
           (state === 'pending'
-            ? ['indexed', 'limited', 'binary', 'text', 'streamed'].includes(prev.state)
-            : state === prev.state) &&
-          (state !== 'pending' ||
-            prev.state === 'binary' ||
-            bytes > parseLimit(options.memory) === (prev.state === 'streamed'))))
+            ? ['indexed', 'limited', 'binary', 'text', 'streamed', 'oversized'].includes(prev.state)
+            : state === prev.state)))
     ) {
       touch.run(epoch, prev.id)
       if (!dir && included && kind === 'file' && state === 'pending') {
-        count.reused++
-        tally(count, prev.state)
+        if (prev.state === 'oversized') count.oversized++
+        else {
+          count.reused++
+          tally(count, prev.state)
+        }
       }
       continue
     }
@@ -131,6 +151,9 @@ export async function inventory(engine) {
     pages = []
     pending = 0
   }
+  const visiting = (dir) => {
+    engine.survey.path = protectedPath(dir.path) ? 'Protected folder' : dir.path
+  }
   const buffer = (dir, items) => {
     pages.push({ dir, items })
     pending += items.length
@@ -141,10 +164,12 @@ export async function inventory(engine) {
     const failed = new Set()
     if (io.folders) {
       for (let i = 0; i < dirs.length; i += 16) {
+        visiting(dirs[i])
         for await (const page of io.folders(
           dirs.slice(i, i + 16),
           optionsForBrowser(engine, !dirs[0].id),
         )) {
+          visiting(page.dir)
           if (page.error) failed.add(page.dir.id)
           else buffer(page.dir, page.items)
           await engine.yieldJob()
@@ -153,6 +178,7 @@ export async function inventory(engine) {
     } else
       for (const dir of dirs) {
         await engine.yieldJob()
+        visiting(dir)
         const iterator = io.list(dir.path)[Symbol.asyncIterator]()
         try {
           for (;;) {
@@ -216,14 +242,70 @@ export async function inventory(engine) {
     await engine.yieldJob()
   }
 }
-function tally(count, state) {
-  if (state === 'indexed' || state === 'limited') count.indexed++
-  if (state === 'limited') count.limited++
-  if (state === 'text' || state === 'streamed') count.readable++
-  if (state === 'streamed') count.streamed++
-  if (state === 'binary') count.binary++
-  if (state === 'unavailable' || state === 'failed' || state === 'changed') count.errors++
-  count.processed++
+function tally(count, state, delta = 1) {
+  if (state === 'indexed' || state === 'limited') count.indexed += delta
+  if (state === 'limited') count.limited += delta
+  if (state === 'text' || state === 'streamed') count.readable += delta
+  if (state === 'streamed') count.streamed += delta
+  if (state === 'binary') count.binary += delta
+  if (state === 'unavailable' || state === 'failed' || state === 'changed') count.errors += delta
+  count.processed += delta
+}
+
+// Apply the approved parse limit to metadata already collected. Only invalidate
+// cached facts for files that switch between parsed, streamed and skipped.
+export async function prepareSizes(engine) {
+  const { options, store, count, survey } = engine
+  const limit = parseLimit(options.memory)
+  if (
+    !count.oversized &&
+    !count.streamed &&
+    (survey.largest <= limit || (options.stream && !count.reused))
+  )
+    return
+  const select = store.sql(`SELECT * FROM entries WHERE id>? AND included=1 AND kind='file' AND (
+      (state='oversized' AND (?=1 OR bytes<=?)) OR
+      (state='streamed' AND bytes<=?) OR
+      (bytes>? AND (state IN ('indexed','limited','text') OR (?=0 AND state<>'oversized')))
+    ) ORDER BY id LIMIT 256`)
+  const insert =
+    store.sql(`INSERT INTO entries(path,parent,name,kind,tag,included,bytes,version,seen,state,lang)
+    VALUES(?,?,?,'file',?,1,?,?,?,?,?)`)
+  let after = 0
+  for (;;) {
+    const rows = select.all(after, Number(options.stream), limit, limit, limit, Number(options.stream))
+    if (!rows.length) break
+    store.transaction(() => {
+      for (const row of rows) {
+        after = row.id
+        const state = row.bytes > limit && !options.stream ? 'oversized' : 'pending'
+        if (state === 'oversized') count.oversized++
+        if (row.state === 'pending') {
+          store.sql('UPDATE entries SET state=? WHERE id=?').run(state, row.id)
+          continue
+        }
+        if (row.state === 'oversized') count.oversized--
+        else {
+          count.reused--
+          tally(count, row.state, -1)
+        }
+        count.changed++
+        store.sql('DELETE FROM entries WHERE id=?').run(row.id)
+        insert.run(
+          row.path,
+          row.parent,
+          row.name,
+          row.tag,
+          row.bytes,
+          row.version,
+          row.seen,
+          state,
+          row.lang,
+        )
+      }
+    })
+    await engine.yieldJob()
+  }
 }
 function finish(engine, file, state, lines = null, result = null) {
   const { store, count } = engine
@@ -250,7 +332,11 @@ function take(engine) {
   for (const file of store
     .sql("SELECT id,path,version,bytes,tag FROM entries WHERE state='pending' ORDER BY id LIMIT 24")
     .all()) {
-    if (batch.length && bytes + file.bytes > Math.min(max, 1024 * 1024)) break
+    if (
+      batch.length >= engine.monitor.batch ||
+      (batch.length && bytes + file.bytes > Math.min(max, engine.monitor.reduced ? 262144 : 1048576))
+    )
+      break
     bytes += file.bytes
     batch.push(file)
   }
@@ -266,6 +352,7 @@ async function parse(engine, parser, inputs) {
     'facts',
     inputs.map(({ file, text }) => ({ path: file.path, text })),
   )
+  await engine.yieldJob()
   if (!rows && inputs.length > 1) {
     const half = Math.floor(inputs.length / 2)
     await parse(engine, parser, inputs.slice(0, half))
@@ -317,12 +404,18 @@ async function indexBatch(engine, parser, batch) {
 }
 export async function indexFiles(engine) {
   const { memory, workers } = engine.options
-  const loops = Array.from({ length: workers }, async () => {
+  const loops = Array.from({ length: workers }, async (_, slot) => {
     const parser = new Parser(Math.max(48, Math.floor((memory * 0.54) / workers)))
     engine.workers.add(parser)
     try {
       while (true) {
         await engine.yieldJob()
+        if (slot >= engine.monitor.limit(workers)) {
+          parser.release()
+          if (!engine.store.sql("SELECT 1 FROM entries WHERE state='pending' LIMIT 1").get()) break
+          await delay(100)
+          continue
+        }
         const batch = take(engine)
         if (!batch.length) break
         await indexBatch(engine, parser, batch)

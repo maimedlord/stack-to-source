@@ -1073,7 +1073,7 @@ function App() {
             client={project.engine}
             report={setMessage}
             restart={(options, forget) =>
-              load({ ...project.engine!.config, options }, undefined, forget)
+              load({ ...project.engine!.config, options, restart: true }, undefined, forget)
             }
             leave={() => void load(demo)}
           >

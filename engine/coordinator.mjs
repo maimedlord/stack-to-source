@@ -3,7 +3,7 @@ import { localIO, remoteIO } from './io.mjs'
 import { Engine } from './engine.mjs'
 import { indexPath, deleteIndex } from './store.mjs'
 
-const { root, title, options, identity } = workerData
+const { root, title, options, identity, approval, custom } = workerData
 let counter = 0
 const waiting = new Map()
 function request(op, args) {
@@ -45,7 +45,14 @@ parentPort.on('message', async (msg) => {
     let value
     if (action === 'start' && !engine) {
       file = options.persist ? indexPath(root, identity) : undefined
-      engine = new Engine({ title, options, file, io: root ? localIO(root) : remoteIO(request, true) })
+      engine = new Engine({
+        title,
+        options,
+        file,
+        approval,
+        custom,
+        io: root ? localIO(root) : remoteIO(request, true),
+      })
       value = engine.start()
     } else value = await engine.request(action, args)
     parentPort.postMessage({ seq, value })

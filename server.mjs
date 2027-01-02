@@ -1,5 +1,6 @@
 import { engineOptions } from './src/engine/options.ts'
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { readFile, lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -235,7 +236,15 @@ const server = createServer(async (req, res) => {
       if (opts.large)
         return send(
           200,
-          JSON.stringify({ engine: true, title: basename(folder), options: engineDefaults }),
+          JSON.stringify({
+            engine: true,
+            title: basename(folder),
+            repositoryId: createHash('sha256')
+              .update('settings:' + folder)
+              .digest('hex'),
+            custom: opts.memory !== undefined || opts.workers !== undefined,
+            options: engineDefaults,
+          }),
           'application/json; charset=utf-8',
         )
       activeScan ??= scan().finally(() => {
