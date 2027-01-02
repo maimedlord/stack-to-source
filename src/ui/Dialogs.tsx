@@ -27,6 +27,7 @@ import {
   reference,
 } from '../model'
 import { NodeIcon } from './icons'
+import { canPickDirectory, type FolderChoice } from '../folders'
 
 type Close = { close: () => void }
 export function Dialog({
@@ -144,12 +145,14 @@ export function OpenDialog({
   self,
   server,
 }: Close & {
-  folder: () => void
+  folder: (source: FolderChoice) => void
   config: () => void
   demo: () => void
   self: () => void
   server?: () => void
 }) {
+  const [dragging, setDragging] = useState(false)
+  const native = canPickDirectory()
   return (
     <>
       <Heading
@@ -157,12 +160,37 @@ export function OpenDialog({
         desc="Choose source files on this computer. Analysis runs locally."
         close={close}
       />
-      <div className="choices">
-        <button className="choice featured" data-first="" onClick={folder}>
+      <div
+        className="choices"
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+          setDragging(true)
+        }}
+        onDragLeave={(e) => {
+          if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+            setDragging(false)
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragging(false)
+          folder(e.dataTransfer)
+        }}
+      >
+        <button
+          className={'choice featured' + (dragging ? ' dropping' : '')}
+          data-first=""
+          onClick={() => folder(native ? 'picker' : 'standard')}
+        >
           <FolderOpen size={23} />
           <span>
-            <b>Choose a folder</b>
-            <small>Build a map from a local codebase</small>
+            <b>{dragging ? 'Drop to open' : 'Choose a folder'}</b>
+            <small>
+              {native
+                ? 'Or drop one here. Dependency and build folders are skipped.'
+                : 'For large projects, drop a folder here to skip dependencies early.'}
+            </small>
           </span>
           <ChevronRight size={16} />
         </button>
@@ -204,8 +232,15 @@ export function OpenDialog({
         </button>
       </div>
       <div className="dialog-note">
-        Folder contents stay in your browser. Hidden files, common secrets and build folders are skipped.
-        Check for sensitive code before sharing your screen.
+        Source files stay in this tab. Hidden files and common secret filenames are skipped.
+        {native && (
+          <div className="standard-picker">
+            <button type="button" onClick={() => folder('standard')}>
+              Use standard picker
+            </button>
+            <span>Lists all files first</span>
+          </div>
+        )}
       </div>
     </>
   )

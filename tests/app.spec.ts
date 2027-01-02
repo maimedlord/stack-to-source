@@ -154,6 +154,10 @@ test('user-defined paths and connections survive reload and can be removed', asy
 test('folder picker infers three real HTTP paths, attaches a service and never uploads the input', async ({
   page,
 }) => {
+  // Exercise the standard input on browsers without directory handles.
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'showDirectoryPicker', { value: undefined }),
+  )
   await start(page)
   const sent: string[] = []
   page.on('request', (req) => {

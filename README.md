@@ -129,7 +129,11 @@ Static analysis can miss runtime URLs, conditional middleware, indirect callback
 
 ### Choose files in the browser
 
-Select **Open repository → Choose a folder** and choose a project or subtree. The browser may use the word *upload* in its permission prompt. The viewer reads the selected files locally in your tab and does not upload them or execute their contents.
+Select **Open repository → Choose a folder** and choose a project or subtree. You can also drag a single project folder from your file manager onto **Choose a folder**. The viewer reads files locally in your tab. It does not upload them or execute their contents.
+
+**Large repositories.** On browsers that support direct folder access, the picker asks for read access and skips directories such as `node_modules`, `.git`, `.next` and `venv` before listing their contents. Dropping a folder also skips these directories early. The viewer shows progress as it scans, reads and maps the project. Select **Cancel** or press **Escape** during import to keep your previous map.
+
+If your browser blocks direct access, try dropping the folder or select **Use standard picker**. Browsers without direct folder access use the standard picker automatically. It can take a while to list every file before the viewer gets control. If the browser asks to *upload* thousands of files, cancel that prompt and try dropping the folder instead.
 
 - Choose **Attach configuration** in the Explorer or **Open repository → Attach service files** to add files outside the repository, such as a systemd unit, an Nginx proxy configuration or PostgreSQL and Redis settings. Compose files inside the repository are recognized automatically.
 - Select a folder and choose **Map as service** to give it a name, role and port. Use **Message queue** for a broker the map hasn't identified. Stack to Source recognizes common broker names such as RabbitMQ, Kafka and ActiveMQ in Compose services and top-level folders. Add a connection from the inspector if the analyzer missed one.

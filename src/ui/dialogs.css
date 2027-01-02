@@ -79,6 +79,22 @@ dialog::backdrop {
   background: var(--active-hover, #23433e);
   border-color: var(--active-rim, #55bfa2);
 }
+.choice.featured.dropping {
+  outline: 2px dashed var(--active);
+  outline-offset: 3px;
+}
+.standard-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 9px;
+}
+.standard-picker button {
+  color: var(--active);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .choice span,
 .result span {
   flex: 1;

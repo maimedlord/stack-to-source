@@ -956,6 +956,16 @@ hr {
   color: var(--copy);
   font-size: 13px;
 }
+.loading small {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.loading progress {
+  width: min(280px, 75vw);
+  height: 7px;
+  accent-color: var(--active);
+}
 .loading img {
   width: 40px;
 }
