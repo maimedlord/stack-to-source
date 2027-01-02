@@ -30,6 +30,8 @@ import {
 import { type BuildRequest } from './analysis/build'
 import { MAX_COUNT, MAX_TOTAL } from './analysis/filter'
 import { analyze, demo, readBrowserFiles, selfProject, serverProject } from './workspace'
+import { readBrowserDirectory, type ReadOptions, type ReadProgress } from './analysis/importFiles'
+import { droppedFolder, pickDirectory, type FolderChoice } from './folders'
 import { createScene } from './map/layout'
 import type { StepLink } from './map/guided'
 import { GuideSettingsProvider, useGuideSettings } from './ui/ZoomSpeed'
@@ -218,12 +220,13 @@ type WorkspaceProps = {
   project: Project
   open: (r: Promise<BuildRequest | null> | BuildRequest) => void
   attach: (resumeJourney?: string) => void
-  choose: () => void
+  choose: (source: FolderChoice) => void
   hasServer: boolean
+  busy: boolean
   recent: BuildRequest[]
   error: (s: string) => void
 }
-function Workspace({ project, open, choose, attach, hasServer, recent, error }: WorkspaceProps) {
+function Workspace({ project, open, choose, attach, hasServer, busy, recent, error }: WorkspaceProps) {
   const { model: base, req } = project
   const [notes, setNotes] = useState(() => getNotes(base))
   const model = useMemo(() => namedServices(base, notes.services), [base, notes.services])
@@ -269,7 +272,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     index: 'index' in panel ? panel.index : -1,
     count,
     readMs,
-    blocked: !!modal,
+    blocked: !!modal || busy,
     go(i) {
       if (panel.kind === 'journey') followJourney(panel.journey, i, panel.branch)
       if (panel.kind === 'path') followPath(panel.path, i)
@@ -396,7 +399,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
   const openFinder = () => setModal({ kind: 'find' })
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (modal || e.defaultPrevented) return
+      if (busy || modal || e.defaultPrevented) return
       const target = e.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
       if (target instanceof HTMLSelectElement && e.key !== '[' && e.key !== ']') return
@@ -510,7 +513,7 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
                   ? 'Map service'
                   : 'Search'
   return (
-    <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')}>
+    <div className={'app' + (full ? ' full-map' : '') + (isHidden ? ' rail-hidden' : '')} inert={busy}>
       {!full && (
         <TopBar
           model={model}
@@ -684,9 +687,9 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
           {modal.kind === 'open' && (
             <OpenDialog
               close={close}
-              folder={() => {
+              folder={(source) => {
                 close()
-                choose()
+                choose(source)
               }}
               config={() => {
                 close()
@@ -755,41 +758,101 @@ function Workspace({ project, open, choose, attach, hasServer, recent, error }: 
     </div>
   )
 }
+type ProjectSource =
+  Promise<BuildRequest | null> | BuildRequest | ((options: ReadOptions) => Promise<BuildRequest>)
+
+// Show the most recent count once per frame, even if the next read stalls.
+async function readProject(
+  source: ProjectSource,
+  signal: AbortSignal,
+  show: (state: ReadProgress) => void,
+) {
+  if (typeof source !== 'function') return source
+  let frame = 0
+  let latest: ReadProgress
+  try {
+    return await source({
+      signal,
+      report(state) {
+        latest = state
+        if (!frame)
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            if (!signal.aborted) show(latest)
+          })
+      },
+    })
+  } finally {
+    cancelAnimationFrame(frame)
+  }
+}
+
+function ImportStatus({ progress }: { progress: string | ReadProgress }) {
+  const title =
+    typeof progress === 'string'
+      ? progress
+      : progress.stage === 'scan'
+        ? 'Scanning folders'
+        : progress.stage === 'filter'
+          ? 'Checking selected files'
+          : 'Reading source files'
+  return (
+    <>
+      <span>
+        <LoaderCircle size={17} />
+        {title}
+      </span>
+      {typeof progress !== 'string' &&
+        (progress.stage === 'scan' ? (
+          <small>
+            {progress.found.toLocaleString()} files found · {progress.skipped.toLocaleString()} folders
+            skipped
+          </small>
+        ) : (
+          <>
+            <progress aria-label={title} value={progress.done} max={progress.total} />
+            <small>
+              {progress.done.toLocaleString()} of {progress.total.toLocaleString()} files checked
+            </small>
+          </>
+        ))}
+    </>
+  )
+}
+
 function App() {
   const [project, setProject] = useState<Project>()
   const [recent, setRecent] = useState<BuildRequest[]>([])
   const [hasServer, setHasServer] = useState(false)
   const [message, setMessage] = useState('')
-  const [progress, setProgress] = useState('Preparing map')
+  const [progress, setProgress] = useState<string | ReadProgress>('Preparing map')
   const directory = useRef<HTMLInputElement>(null),
     config = useRef<HTMLInputElement>(null)
   const job = useRef<AbortController | null>(null)
   const counter = useRef(0)
   const resume = useRef<string | undefined>(undefined)
-  const load = useCallback(
-    async (source: Promise<BuildRequest | null> | BuildRequest, resumeJourney?: string) => {
-      job.current?.abort()
-      const controller = new AbortController()
-      job.current = controller
-      setMessage('')
-      setProgress('Reading source files')
-      try {
-        const req = (await source) ?? demo
-        if (controller.signal.aborted) return
-        setProgress('Mapping ' + req.inputs.length + ' files')
-        const model = await analyze(req, controller.signal)
-        if (controller.signal.aborted) return
-        setProject({ model, req, key: ++counter.current, resumeJourney })
-        setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
-      } catch (err) {
-        if (!controller.signal.aborted)
-          setMessage(err instanceof Error ? err.message : 'Could not load project.')
-      } finally {
-        if (!controller.signal.aborted) setProgress('')
-      }
-    },
-    [],
-  )
+  const load = useCallback(async (source: ProjectSource, resumeJourney?: string) => {
+    job.current?.abort()
+    const controller = new AbortController()
+    job.current = controller
+    const { signal } = controller
+    setMessage('')
+    setProgress('Reading source files')
+    try {
+      const req = (await readProject(source, signal, setProgress)) ?? demo
+      if (signal.aborted) return
+      setProgress('Mapping ' + req.inputs.length.toLocaleString() + ' files')
+      const model = await analyze(req, controller.signal)
+      if (controller.signal.aborted) return
+      setProject({ model, req, key: ++counter.current, resumeJourney })
+      setRecent((old) => [req, ...old.filter((r) => r.title !== req.title)].slice(0, 5))
+    } catch (err) {
+      if (!controller.signal.aborted && !(err instanceof DOMException && err.name === 'AbortError'))
+        setMessage(err instanceof Error ? err.message : 'Could not load project.')
+    } finally {
+      if (!controller.signal.aborted) setProgress('')
+    }
+  }, [])
   useEffect(() => {
     const boot = serverProject().then((r) => {
       setHasServer(!!r)
@@ -798,12 +861,41 @@ function App() {
     load(boot)
     return () => job.current?.abort()
   }, [load])
+  const cancelImport = useCallback(() => {
+    job.current?.abort()
+    setProgress('')
+  }, [])
+  const busy = !!progress && !!project
+  useEffect(() => {
+    if (!busy) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelImport()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [busy, cancelImport])
+  const choose = (source: FolderChoice) => {
+    if (source === 'standard') {
+      directory.current?.click()
+      return
+    }
+    load(async (options) => {
+      const root = await (source === 'picker' ? pickDirectory() : droppedFolder(source))
+      return readBrowserDirectory(root, options)
+    })
+  }
   const processFiles = (e: ChangeEvent<HTMLInputElement>, extras: boolean) => {
-    const files = Array.from(e.target.files || [])
-    e.target.value = ''
-    if (!files.length) return
+    const input = e.currentTarget
+    const files = input.files
+    if (!files?.length) {
+      setMessage('The browser returned no files. Try dropping a folder into Open repository.')
+      return
+    }
+    // The browser owns this list. Iterate it in chunks instead of duplicating
+    // every File object before we can paint the first progress update.
     load(
-      readBrowserFiles(files, extras).then((result) => {
+      async (options) => {
+        const result = await readBrowserFiles(files, extras, options)
         if (!extras || !project) return result
         const prev = project.req
         const combined = new Map(prev.inputs.map((i) => [i.path, i]))
@@ -820,9 +912,11 @@ function App() {
           inputs: [...combined.values()],
           warnings: [...(prev.warnings || []), ...(result.warnings || [])],
         }
-      }),
+      },
       extras ? resume.current : undefined,
-    )
+    ).finally(() => {
+      if (input.files === files) input.value = ''
+    })
   }
   return (
     <>
@@ -850,12 +944,13 @@ function App() {
           key={project.key}
           project={project}
           open={load}
-          choose={() => directory.current?.click()}
+          choose={choose}
           attach={(id) => {
             resume.current = id
             config.current?.click()
           }}
           hasServer={hasServer}
+          busy={!!progress}
           recent={recent}
           error={setMessage}
         />
@@ -863,18 +958,9 @@ function App() {
       {progress && (
         <div className="loading" role="status">
           <img src="/stack-to-source.svg" alt="Stack to Source" />
-          <span>
-            <LoaderCircle size={17} />
-            {progress}
-          </span>
+          <ImportStatus progress={progress} />
           {project && (
-            <button
-              className="btn"
-              onClick={() => {
-                job.current?.abort()
-                setProgress('')
-              }}
-            >
+            <button className="btn" onClick={cancelImport}>
               Cancel
             </button>
           )}
