@@ -613,7 +613,7 @@ function Main(){
     'partial',
   )
 })
-test('a callback prop can pass its body into a method default, while parsed runtime input is unresolved', () => {
+test('a callback prop can pass its body into a method default, while unmatched runtime alternatives stay partial', () => {
   const m = scan([
     file(
       'web/app.jsx',
@@ -633,7 +633,13 @@ test('a callback prop can pass its body into a method default, while parsed runt
     file('schema.sql', 'CREATE TABLE books(id int)'),
   ])
   assert.equal(journeyStatus(find(m, 'POST /books')), 'database')
-  assert.equal(journeyStatus(find(m, '? /raw')), 'partial')
+  const raw = find(m, 'POST/GET /raw')
+  assert.equal(journeyStatus(raw), 'partial')
+  assert.deepEqual(
+    raw.branches.map((b) => b.when?.method),
+    ['POST', 'GET'],
+  )
+  assert.ok(raw.branches.every((b) => b.when?.missingHandler))
 })
 
 test('a dynamic fetch beside a literal one cannot inherit a neighboring URL or trigger', () => {
@@ -812,4 +818,124 @@ def build():
     other.branches[0].review?.map((p) => p.line),
     [5, 7],
   )
+})
+
+test('one submission has a proven write path and an explicit unmatched alternative', () => {
+  const m = scan([
+    file(
+      'web/form.jsx',
+      `function save(url,body,method=body ? 'POST' : 'GET'){
+      return fetch('/'+url,{method,body})
+    }
+    function Form(){return <button onClick={()=>{
+      const input=JSON.parse(text)
+      save('items',input)
+    }}>Save</button>}`,
+    ),
+    file('api.py', '@app.post("/items")\ndef save(): return db.execute("INSERT INTO items VALUES(1)")'),
+    file('db.sql', 'CREATE TABLE items (id int)'),
+  ])
+  const j = find(m, 'POST/GET /items')
+  assert.deepEqual(journeyCounts(m.journeys), { database: 0, response: 0, conditional: 1, partial: 0 })
+  assert.equal(journeyStatus(j), 'conditional')
+  assert.equal(j.branches.length, 2)
+  const [post, get] = j.branches
+  assert.equal(post.status, 'database')
+  assert.equal(post.when?.method, 'POST')
+  assert.equal(post.when?.condition, 'body is truthy')
+  const req = post.hops.find((h) => h.kind === 'request')!
+  assert.ok(req.proof.some((p) => p.line === 1 && p.label === 'HTTP method condition'))
+  assert.ok(req.proof.some((p) => p.line === 5))
+  assert.equal(get.when?.condition, 'body is falsy')
+  assert.equal(get.status, 'partial')
+  assert.equal(get.hops.at(-1)?.kind, 'request')
+  assert.match(get.gaps.join(' '), /No matching GET handler/)
+  assert.equal(
+    get.hops.some((h) => h.kind === 'sql' || h.kind === 'handler'),
+    false,
+  )
+})
+
+test('finite choices route independently and an unfinished matched method stays partial', () => {
+  const requests = file(
+    'web/form.jsx',
+    `function Form({edit}){return <>
+    <button onClick={()=>fetch('/both',{method:edit?'put':'GET'})}>Both</button>
+    <button onClick={()=>fetch('/inspect',edit?{method:'POST'}:{})}>Check</button>
+    <button onClick={()=>fetch('/unknown',{method:edit?'PUT':dynamic})}>Other</button>
+    <button onClick={()=>fetch('/spread',{method:edit?'PUT':'GET',...opts})}>Spread</button>
+    <button onClick={()=>fetch('/same',{method:edit?'GET':'GET'})}>One</button>
+    <button onClick={()=>fetch('/fixed',{...opts,method:edit?'GET':'POST',method:'DELETE'})}>Fixed</button>
+  </>}`,
+  )
+  const m = scan([
+    requests,
+    file(
+      'api.py',
+      `@app.put("/both")
+def replace(): return db.execute("UPDATE sample SET n=3")
+@app.get("/both")
+def view(): return {"ready":True}
+@app.post("/inspect")
+def create(): return {"ok":True}
+@app.get("/inspect")
+def examine(): return unknown()
+@app.put("/unknown")
+def unsafe(): return {"ok":True}`,
+    ),
+    file('schema.sql', 'CREATE TABLE sample(n int)'),
+  ])
+  const both = find(m, 'PUT/GET /both')
+  assert.equal(journeyStatus(both), 'conditional')
+  assert.deepEqual(
+    both.branches.map((b) => b.status),
+    ['database', 'response'],
+  )
+  assert.equal(journeyStatus(find(m, 'POST/GET /inspect')), 'partial')
+  for (const name of ['? /unknown', '? /spread', 'GET /same', 'DELETE /fixed']) {
+    assert.equal(find(m, name).branches[0].when, undefined)
+  }
+})
+
+test('method proofs respect the chosen branch, separate helpers, constants and correlated URLs', () => {
+  const model = scan([
+    file(
+      'web/page.jsx',
+      `function choose(x){return x ? 'POST' : 'GET'}
+function ambiguous(x){
+  if (disable) return 'PATCH'
+  return x ? 'POST' : 'GET'
+}
+function Page({save}){
+  const method=save ? 'PATCH' : 'PUT'
+  return <>
+    <button onClick={()=>fetch('/reports', save ?
+      {method:'POST'} :
+      {method:'GET'})}>Reports</button>
+    <button onClick={()=>fetch('/new',{method:choose(save)})}>New</button>
+    <button onClick={()=>fetch('/open',{method:ambiguous(save)})}>Open</button>
+    <button onClick={()=>fetch('/users',{method})}>Store</button>
+    <button onClick={()=>fetch(save?'/one':'/two',{method:save?'POST':'GET'})}>Unknown</button>
+  </>
+}`,
+    ),
+    file(
+      'app.py',
+      `@app.post("/reports")
+def report(): return {"ready":True}
+@app.post("/new")
+def submit(): return {"ready":True}`,
+    ),
+  ])
+  const rows = find(model, 'POST/GET /reports')
+  for (const branch of rows.branches) {
+    const refs = branch.hops.find((h) => h.kind === 'request')!.proof
+    const post = branch.when!.method === 'POST'
+    assert.ok(refs.some((p) => p.line === (post ? 10 : 11)))
+    assert.ok(!refs.some((p) => p.line === (post ? 11 : 10)))
+  }
+  assert.equal(journeyStatus(find(model, 'POST/GET /new')), 'conditional')
+  assert.equal(journeyStatus(find(model, '? /open')), 'partial')
+  assert.equal(find(model, 'PATCH/PUT /users').branches.length, 2)
+  for (const name of ['? /one', '? /two']) assert.equal(find(model, name).branches[0].when, undefined)
 })
