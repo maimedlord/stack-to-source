@@ -50,7 +50,11 @@ function SampleMap({
   const [size, setSize] = useState({ w: 540, h: 192 })
   useLayoutEffect(() => {
     const node = ref.current!
-    const measure = () => setSize({ w: node.clientWidth, h: node.clientHeight })
+    // Dialog contents are mounted before showModal makes them measurable.
+    const measure = () => {
+      if (node.clientWidth > 64 && node.clientHeight)
+        setSize({ w: node.clientWidth, h: node.clientHeight })
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(node)

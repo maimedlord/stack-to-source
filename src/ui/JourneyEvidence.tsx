@@ -125,6 +125,7 @@ export function JourneyFilters({
 }
 
 type Checkpoint = { name: string; step: number; optional?: boolean }
+import { useEngine } from '../engine/context'
 export function EvidenceSummary({
   journey: j,
   branch: b,
@@ -136,6 +137,7 @@ export function EvidenceSummary({
   jump: (index: number) => void
   attach: () => void
 }) {
+  const engine = useEngine()
   const index = (kind: HopKind) => b.hops.findIndex((h) => h.kind === kind)
   const req = index('request')
   const browser = j.origin === 'browser'
@@ -208,7 +210,7 @@ export function EvidenceSummary({
         {(b.when?.deployment ?? j.deployment) !== 'configured' && !b.gaps.length && (
           <button className="text-btn" onClick={attach}>
             <Settings2 size={13} />
-            Attach configuration
+            {engine ? 'Browse indexed configuration' : 'Attach configuration'}
           </button>
         )}
       </div>

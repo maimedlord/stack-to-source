@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: 'tests',
@@ -16,7 +17,13 @@ export default defineConfig({
   fullyParallel: true,
   webServer: [
     {
+      command: 'node server.mjs --port 47175 --large --repo examples/marketplace',
+      url: 'http://127.0.0.1:47175/',
+      reuseExistingServer: false,
+    },
+    {
       command: 'node server.mjs --port 47173',
+      env: { HOME: resolve('.cache/engine-browser-tests') },
       url: 'http://127.0.0.1:47173/',
       reuseExistingServer: false,
     },

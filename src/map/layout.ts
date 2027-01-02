@@ -292,17 +292,28 @@ export type CodeSheet = {
   maxChars: number
 }
 const cache = new WeakMap<Item, CodeSheet>()
+// Fix the geometry from line metadata before any source page arrives. A
+// streamed file uses one bounded excerpt so huge line counts never allocate
+// a correspondingly huge array or alter the camera during a guided zoom.
+export function paged(model: Model, file: Item) {
+  const row = model.index?.get(file.id)
+  return !!row && (row.bytes > 256 * 1024 || (row.lines ?? 0) > 6000)
+}
 export function sheet(model: Model, file: Item, box: Rect) {
   let old = cache.get(file)
   if (old) return old
-  const lines = (model.files.get(file.file!) || '').split('\n')
-  if (lines.at(-1) === '' && lines.length > 1) lines.pop()
-  const symbols = file.children.map((i) => model.items.get(i)!)
+  const record = model.index?.get(file.id)
+  const streamed = paged(model, file)
+  const lines: string[] = record
+    ? Array(streamed ? 20 : Math.max(1, record.lines ?? 1)).fill('')
+    : (model.files.get(file.file!) || '').split('\n')
+  if (!record && lines.at(-1) === '' && lines.length > 1) lines.pop()
+  const symbols = streamed ? [] : file.children.map((i) => model.items.get(i)!)
   const parts: CodeBlock[] = []
   const breaks = new Map(
     symbols.filter((s) => s.span && s.span.start <= lines.length).map((s) => [s.span!.start, s]),
   )
-  const aim = clamp(Math.round(Math.sqrt((lines.length * 32 * box.h) / box.w)), 10, 42)
+  const aim = streamed ? 20 : clamp(Math.round(Math.sqrt((lines.length * 32 * box.h) / box.w)), 10, 42)
   let start = file.span?.start ?? 1
   const limit = Math.min(file.span?.end ?? lines.length, lines.length)
   if (start > limit) start = 1
@@ -323,10 +334,12 @@ export function sheet(model: Model, file: Item, box: Rect) {
         }
       }
     }
-    while (end < limit && end < start + aim * 1.5 && !lines[end].trim()) end++
+    while (!record && end < limit && end < start + aim * 1.5 && !lines[end].trim()) end++
     if (limit - end < 3 && !breaks.has(end + 1)) end = limit
     const owner = current || symbols.findLast((s) => s.span!.start <= start && s.span!.end >= start)
-    const width = lines.slice(start - 1, end).reduce((n, l) => Math.max(n, Math.min(145, l.length)), 24)
+    const width = record
+      ? 84
+      : lines.slice(start - 1, end).reduce((n, l) => Math.max(n, Math.min(145, l.length)), 24)
     parts.push({
       start,
       end,
@@ -392,7 +405,7 @@ export function focus(scene: Scene, id: string, s: Size, line?: number) {
     const file = item.kind === 'file' ? item : scene.model.items.get(fileID(item.file))!
     const rect = scene.tiles.get(file.id)!.box
     const content = sheet(scene.model, file, rect)
-    const n = line ?? item.span?.start ?? 1
+    const n = paged(scene.model, file) ? 1 : (line ?? item.span?.start ?? 1)
     const target = content.blocks.find((b) => b.start <= n && b.end >= n) ?? content.blocks[0]
     const part = blockRect(rect, content, target.index)
     const nominal = fit(box, s, Math.min(90, s.w * 0.085), Math.min(105, s.h * 0.13)).z

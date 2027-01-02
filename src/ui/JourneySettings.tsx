@@ -58,7 +58,9 @@ function TimingControl({ part }: { part: keyof JourneyTiming }) {
 }
 
 type Props = { close: () => void }
+import { useEngine } from '../engine/context'
 export function SettingsDialog({ close }: Props) {
+  const engine = useEngine()
   const [appearance, setAppearance] = useState(false)
   return (
     <>
@@ -85,6 +87,17 @@ export function SettingsDialog({ close }: Props) {
           <X size={19} />
         </button>
       </div>
+      {engine && (
+        <button
+          className="text-btn eng-launch-settings"
+          onClick={() => {
+            close()
+            engine.open('resources')
+          }}
+        >
+          Large repository settings
+        </button>
+      )}
       {appearance ? <AppearanceSettings close={close} /> : <JourneySettings close={close} />}
     </>
   )

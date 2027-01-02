@@ -96,6 +96,7 @@ function semanticEndpoint(scene: Scene, view: Camera, id: string) {
   return last
 }
 
+const linkCount = (links: Link[]) => links.reduce((total, link) => total + (link.weight ?? 1), 0)
 function wireName(a: Item, b: Item, links: Link[], sample: boolean) {
   if (links[0]?.journeyStep !== undefined) return links[0].label
   if (sample && a.kind === 'service' && b.kind === 'service') {
@@ -104,7 +105,7 @@ function wireName(a: Item, b: Item, links: Link[], sample: boolean) {
     if (b.role === 'redis') return 'RESP'
     if (a.role === 'web') return 'REST'
   }
-  if (links.length > 1) return links.length + ' links'
+  if (linkCount(links) > 1) return linkCount(links) + ' links'
   const l = links[0]
   return l.label.length < 23 ? l.label : l.kind
 }
@@ -316,7 +317,7 @@ export function Wires({
   return (
     <svg className="wires" width={size.w} height={size.h} aria-label="Connections">
       {groups
-        .sort((a, b) => b.links.length - a.links.length)
+        .sort((a, b) => linkCount(b.links) - linkCount(a.links))
         .map((group) => {
           if (drawn >= (selected || emphasis ? 24 : 8)) return null
           const key = group.from + '→' + group.to
@@ -334,7 +335,7 @@ export function Wires({
           if (inside(a) || inside(b)) return null
           if (
             dense &&
-            group.links.length <= 1 &&
+            linkCount(group.links) <= 1 &&
             (a.h < 22 ||
               b.h < 22 ||
               Math.hypot(r.end.x - r.start.x, r.end.y - r.start.y) > size.w * 0.43)
@@ -407,7 +408,7 @@ export function Wires({
                 onClick={() => open(group)}
               >
                 <title>
-                  {from.name} → {to.name} · {group.links.length} references
+                  {from.name} → {to.name} · {linkCount(group.links)} references
                 </title>
               </path>
               {showLabel && (
